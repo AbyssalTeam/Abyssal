@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 void main() {
   runApp(const AbyssalApp());
@@ -20,7 +21,7 @@ enum SourceType { redditJson, youtubeRss, htmlAuto, webPlatform }
 class CustomSource {
   final String id;
   final String name;
-  final String platformKey; // youtube, reddit, tiktok, instagram, threads, custom
+  final String platformKey;
   final String baseUrl;
   final String feedEndpoint;
   final SourceType type;
@@ -38,10 +39,10 @@ class CustomSource {
     required this.baseUrl,
     required this.feedEndpoint,
     this.type = SourceType.htmlAuto,
-    this.itemSelector = 'article, .post, .item, .video-card, .thumb-block',
-    this.titleSelector = 'h1, h2, h3, .title, a',
+    this.itemSelector = 'article, .post, .item, .video-card, .thumb-block, .gallery-item, .card, li',
+    this.titleSelector = 'h1, h2, h3, h4, .title, a[title]',
     this.thumbSelector = 'img',
-    this.linkSelector = 'a',
+    this.linkSelector = 'a[href]',
     this.enabled = true,
     this.isLoggedIn = false,
   });
@@ -87,6 +88,7 @@ class FeedItem {
   final String title;
   final String thumbnailUrl;
   final String contentUrl;
+  final bool isDirectStreamCard;
   String? localPath;
   bool inVault;
   bool isLiked;
@@ -100,6 +102,7 @@ class FeedItem {
     required this.title,
     required this.thumbnailUrl,
     required this.contentUrl,
+    this.isDirectStreamCard = false,
     this.localPath,
     this.inVault = false,
     this.isLiked = false,
@@ -114,6 +117,7 @@ class FeedItem {
         'title': title,
         'thumbnailUrl': thumbnailUrl,
         'contentUrl': contentUrl,
+        'isDirectStreamCard': isDirectStreamCard,
         'localPath': localPath,
         'inVault': inVault,
         'isLiked': isLiked,
@@ -128,6 +132,7 @@ class FeedItem {
         title: j['title'] ?? '',
         thumbnailUrl: j['thumbnailUrl'] ?? '',
         contentUrl: j['contentUrl'] ?? '',
+        isDirectStreamCard: j['isDirectStreamCard'] ?? false,
         localPath: j['localPath'],
         inVault: j['inVault'] ?? false,
         isLiked: j['isLiked'] ?? false,
@@ -150,6 +155,14 @@ class _AbyssalAppState extends State<AbyssalApp> {
   int maxWifiPreload = 15;
 
   List<CustomSource> sources = [
+    CustomSource(
+      id: 'preset_tiktok_fyp',
+      name: 'TikTok Para Ti',
+      platformKey: 'tiktok',
+      baseUrl: 'https://www.tiktok.com',
+      feedEndpoint: '/foryou',
+      type: SourceType.webPlatform,
+    ),
     CustomSource(
       id: 'preset_reddit_popular',
       name: 'Reddit Popular',
@@ -201,7 +214,6 @@ class _AbyssalAppState extends State<AbyssalApp> {
     await prefs.setString('feedItems', jsonEncode(feedItems.map((i) => i.toJson()).toList()));
   }
 
-  // Detector inteligente de enlaces para autoconfigurar cualquier URL
   static CustomSource smartDetectSource(String rawUrl, {String? customName}) {
     var clean = rawUrl.trim();
     if (!clean.startsWith('http://') && !clean.startsWith('https://')) {
@@ -212,7 +224,6 @@ class _AbyssalAppState extends State<AbyssalApp> {
     final base = '${uri.scheme}://${uri.host}';
     final path = uri.path.isEmpty ? '/' : uri.path;
 
-    // 1. Reddit
     if (host.contains('reddit.com')) {
       final jsonPath = path.endsWith('.json')
           ? path
@@ -227,7 +238,6 @@ class _AbyssalAppState extends State<AbyssalApp> {
       );
     }
 
-    // 2. YouTube (Canal, @handle o RSS)
     if (host.contains('youtube.com') || host.contains('youtu.be')) {
       if (path.contains('/feeds/videos.xml')) {
         return CustomSource(
@@ -250,22 +260,20 @@ class _AbyssalAppState extends State<AbyssalApp> {
           type: SourceType.youtubeRss,
         );
       }
-      // Si es YouTube general o @usuario, lo conecta como plataforma web interactiva
       return CustomSource(
         id: 'src_${DateTime.now().millisecondsSinceEpoch}',
-        name: customName?.isNotEmpty == true ? customName! : 'YouTube ($path)',
+        name: customName?.isNotEmpty == true ? customName! : 'YouTube',
         platformKey: 'youtube',
-        baseUrl: 'https://m.youtube.com',
+        baseUrl: 'https://www.youtube.com',
         feedEndpoint: path,
         type: SourceType.webPlatform,
       );
     }
 
-    // 3. TikTok, Instagram, Threads (Redes dinámicas con sesión)
     if (host.contains('tiktok.com')) {
       return CustomSource(
         id: 'src_${DateTime.now().millisecondsSinceEpoch}',
-        name: customName?.isNotEmpty == true ? customName! : 'TikTok',
+        name: customName?.isNotEmpty == true ? customName! : 'TikTok Para Ti',
         platformKey: 'tiktok',
         baseUrl: 'https://www.tiktok.com',
         feedEndpoint: path == '/' ? '/foryou' : path,
@@ -293,7 +301,6 @@ class _AbyssalAppState extends State<AbyssalApp> {
       );
     }
 
-    // 4. Web HTML / RSS general con selectores amplios automáticos
     return CustomSource(
       id: 'src_${DateTime.now().millisecondsSinceEpoch}',
       name: customName?.isNotEmpty == true ? customName! : uri.host,
@@ -301,17 +308,13 @@ class _AbyssalAppState extends State<AbyssalApp> {
       baseUrl: base,
       feedEndpoint: '$path${uri.hasQuery ? '?${uri.query}' : ''}',
       type: SourceType.htmlAuto,
-      itemSelector: 'article, .post, .video-card, .thumb-block, .gallery-item, .card, li',
-      titleSelector: 'h1, h2, h3, h4, .title, a[title]',
-      thumbSelector: 'img',
-      linkSelector: 'a[href]',
     );
   }
 
   Future<void> refreshFeed() async {
     setState(() {
       loading = true;
-      statusMessage = 'Sincronizando fuentes...';
+      statusMessage = 'Construyendo Para Ti...';
     });
 
     final conn = await Connectivity().checkConnectivity();
@@ -332,11 +335,11 @@ class _AbyssalAppState extends State<AbyssalApp> {
       try {
         if (src.type == SourceType.redditJson) {
           final url = Uri.parse('${src.baseUrl}${src.feedEndpoint}');
-          final res = await http.get(url, headers: {'User-Agent': 'AbyssalApp/2.0'}).timeout(const Duration(seconds: 12));
+          final res = await http.get(url, headers: {'User-Agent': 'AbyssalApp/2.1'}).timeout(const Duration(seconds: 12));
           if (res.statusCode == 200) {
             final data = jsonDecode(res.body);
             final children = (data['data']?['children'] as List?) ?? [];
-            for (final c in children.take(25)) {
+            for (final c in children.take(20)) {
               final d = c['data'];
               if (d == null) continue;
               final title = d['title']?.toString() ?? 'Post de Reddit';
@@ -372,7 +375,7 @@ class _AbyssalAppState extends State<AbyssalApp> {
             for (final entry in entries.take(20)) {
               final title = entry.findElements('title').firstOrNull?.innerText ?? 'Video de YouTube';
               final link = entry.findElements('link').firstOrNull?.getAttribute('href') ?? '';
-              final thumb = entry.findAllElements('media:thumbnail').firstOrNull?.getAttribute('url') ?? '';
+              final thumb = entry.findElements('media:thumbnail').firstOrNull?.getAttribute('url') ?? '';
               if (link.isNotEmpty) {
                 final id = '${src.id}_${link.hashCode}';
                 final prev = feedItems.where((x) => x.id == id).firstOrNull;
@@ -393,17 +396,18 @@ class _AbyssalAppState extends State<AbyssalApp> {
             }
           }
         } else if (src.type == SourceType.webPlatform) {
-          // Crea tarjeta de acceso directo con sesión activa para TikTok/IG/Threads/YT
+          // Tarjeta directa integrada en el "Para ti" sin categorías ni pasos intermedios
           final fullUrl = '${src.baseUrl}${src.feedEndpoint}';
-          final id = '${src.id}_portal';
+          final id = '${src.id}_direct_feed';
           final prev = feedItems.where((x) => x.id == id).firstOrNull;
           gathered.add(FeedItem(
             id: id,
             sourceName: src.name,
             platformKey: src.platformKey,
-            title: 'Abrir Feed interactivo de ${src.name} (Likes, Comentarios y Sesión)',
+            title: '${src.name} — Feed continuo',
             thumbnailUrl: '',
             contentUrl: fullUrl,
+            isDirectStreamCard: true,
             localPath: prev?.localPath,
             inVault: prev?.inVault ?? false,
             isLiked: prev?.isLiked ?? false,
@@ -411,15 +415,14 @@ class _AbyssalAppState extends State<AbyssalApp> {
             comments: prev?.comments,
           ));
         } else {
-          // HTML Auto con soporte para lazy-loading (data-src, data-lazy-src, src)
           final url = Uri.parse('${src.baseUrl}${src.feedEndpoint}');
           final res = await http.get(url, headers: {
-            'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36'
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36'
           }).timeout(const Duration(seconds: 12));
           if (res.statusCode == 200) {
             final doc = html_parser.parse(res.body);
             final nodes = doc.querySelectorAll(src.itemSelector);
-            for (final n in nodes.take(30)) {
+            for (final n in nodes.take(25)) {
               final linkEl = n.querySelector(src.linkSelector);
               final rawLink = linkEl?.attributes['href'] ?? '';
               if (rawLink.isEmpty || rawLink.startsWith('#') || rawLink.startsWith('javascript:')) continue;
@@ -470,7 +473,6 @@ class _AbyssalAppState extends State<AbyssalApp> {
       } catch (_) {}
     }
 
-    // Conserva elementos interactuados (bóveda, likes o comentados) aunque no estén en el batch actual
     final preserved = feedItems
         .where((x) => (x.inVault || x.isLiked || x.comments.isNotEmpty) && !gathered.any((g) => g.id == x.id))
         .toList();
@@ -480,7 +482,7 @@ class _AbyssalAppState extends State<AbyssalApp> {
     setState(() {
       feedItems = [...preserved, ...gathered];
       loading = false;
-      statusMessage = onWifi ? 'Conectado por Wi-Fi' : 'Conectado';
+      statusMessage = onWifi ? 'Para Ti • Wi-Fi' : 'Para Ti • Conectado';
     });
 
     await _savePreferences();
@@ -592,7 +594,7 @@ class _AbyssalAppState extends State<AbyssalApp> {
     });
     await _savePreferences();
     if (ctx.mounted) {
-      ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Respaldo de Abyssal restaurado')));
+      ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Respaldo restaurado')));
     }
   }
 
@@ -718,7 +720,7 @@ class _AbyssalHomeState extends State<AbyssalHome> {
                       _openInAppWebView(item.contentUrl, item.sourceName);
                     },
                     icon: const Icon(Icons.open_in_browser, size: 18),
-                    label: const Text('Comentar en la web'),
+                    label: const Text('Comentar en la red'),
                   ),
                 ],
               ),
@@ -790,14 +792,13 @@ class _AbyssalHomeState extends State<AbyssalHome> {
                 Expanded(
                   child: TabBarView(
                     children: [
-                      // PESTAÑA 1: PRECONFIGURADO (Solo iniciar sesión y conectar)
                       ListView(
                         padding: const EdgeInsets.all(12),
                         children: [
                           _presetTile(
                             ctx,
-                            name: 'TikTok',
-                            subtitle: 'Inicia sesión para ver Para Ti, Likes y Guardados',
+                            name: 'TikTok Para Ti',
+                            subtitle: 'Inicia sesión y agrégala directo al Para Ti',
                             platformKey: 'tiktok',
                             loginUrl: 'https://www.tiktok.com/login',
                             feedUrl: 'https://www.tiktok.com/foryou',
@@ -806,16 +807,16 @@ class _AbyssalHomeState extends State<AbyssalHome> {
                           _presetTile(
                             ctx,
                             name: 'YouTube',
-                            subtitle: 'Inicia sesión para suscripciones, historial y likes',
+                            subtitle: 'Inicia sesión y súmala directo al Para Ti',
                             platformKey: 'youtube',
                             loginUrl: 'https://accounts.google.com/ServiceLogin?service=youtube',
-                            feedUrl: 'https://m.youtube.com',
+                            feedUrl: 'https://www.youtube.com',
                             type: SourceType.webPlatform,
                           ),
                           _presetTile(
                             ctx,
                             name: 'Instagram',
-                            subtitle: 'Inicia sesión para Feed, Reels y Guardados',
+                            subtitle: 'Inicia sesión y súmala directo al Para Ti',
                             platformKey: 'instagram',
                             loginUrl: 'https://www.instagram.com/accounts/login/',
                             feedUrl: 'https://www.instagram.com/',
@@ -824,7 +825,7 @@ class _AbyssalHomeState extends State<AbyssalHome> {
                           _presetTile(
                             ctx,
                             name: 'Threads',
-                            subtitle: 'Inicia sesión para hilos, respuestas y perfil',
+                            subtitle: 'Inicia sesión y súmala directo al Para Ti',
                             platformKey: 'threads',
                             loginUrl: 'https://www.threads.net/login',
                             feedUrl: 'https://www.threads.net/',
@@ -841,8 +842,6 @@ class _AbyssalHomeState extends State<AbyssalHome> {
                           ),
                         ],
                       ),
-
-                      // PESTAÑA 2: PERSONALIZADO (Auto-detección inteligente de cualquier link)
                       _CustomAutoDetectForm(
                         onAdd: (newSource) {
                           widget.onSourcesChanged([...widget.sources, newSource]);
@@ -908,14 +907,14 @@ class _AbyssalHomeState extends State<AbyssalHome> {
     final commentedList = widget.feedItems.where((i) => i.comments.isNotEmpty).toList();
 
     final pages = [
-      // 0: FEED COMBINADO INTERACTIVO
+      // 0: FEED "PARA TI" (Todo mezclado directo, sin entrar a categorías)
       RefreshIndicator(
         onRefresh: () async => widget.onRefresh(),
         child: widget.feedItems.isEmpty
             ? ListView(
                 children: const [
                   SizedBox(height: 120),
-                  Center(child: Text('Tu Feed está vacío. Ve a Ajustes > Añadir para conectar redes o links.')),
+                  Center(child: Text('Tu Para Ti está vacío. Añade fuentes en Ajustes.')),
                 ],
               )
             : GridView.builder(
@@ -924,7 +923,7 @@ class _AbyssalHomeState extends State<AbyssalHome> {
                   crossAxisCount: widget.gridColumns,
                   crossAxisSpacing: 8,
                   mainAxisSpacing: 8,
-                  childAspectRatio: widget.gridColumns == 1 ? 1.25 : 0.72,
+                  childAspectRatio: widget.gridColumns == 1 ? 1.18 : 0.72,
                 ),
                 itemCount: widget.feedItems.length,
                 itemBuilder: (_, i) {
@@ -949,14 +948,24 @@ class _AbyssalHomeState extends State<AbyssalHome> {
                                           fit: BoxFit.cover,
                                           errorBuilder: (_, __, ___) => const Center(child: Icon(Icons.play_circle_outline, size: 42)),
                                         )
-                                      : Center(
-                                          child: Column(
-                                            mainAxisAlignment: MainAxisAlignment.center,
-                                            children: [
-                                              const Icon(Icons.rocket_launch, size: 36),
-                                              const SizedBox(height: 4),
-                                              Text(item.sourceName, style: const TextStyle(fontSize: 12)),
-                                            ],
+                                      : Container(
+                                          decoration: BoxDecoration(
+                                            gradient: LinearGradient(
+                                              colors: [
+                                                Colors.deepPurple.withOpacity(0.35),
+                                                Colors.indigo.withOpacity(0.15),
+                                              ],
+                                            ),
+                                          ),
+                                          child: Center(
+                                            child: Column(
+                                              mainAxisAlignment: MainAxisAlignment.center,
+                                              children: [
+                                                const Icon(Icons.play_arrow_rounded, size: 44),
+                                                Text(item.sourceName, style: const TextStyle(fontWeight: FontWeight.bold)),
+                                                const Text('Toca para ver en Para Ti', style: TextStyle(fontSize: 11, color: Colors.white70)),
+                                              ],
+                                            ),
                                           ),
                                         )),
                             ),
@@ -969,7 +978,6 @@ class _AbyssalHomeState extends State<AbyssalHome> {
                             padding: const EdgeInsets.symmetric(horizontal: 10),
                             child: Text(item.sourceName, style: const TextStyle(fontSize: 11, color: Colors.grey)),
                           ),
-                          // Barra de acciones: Like, Comentar, Compartir, Guardar en Bóveda
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceAround,
                             children: [
@@ -1001,9 +1009,6 @@ class _AbyssalHomeState extends State<AbyssalHome> {
                                 onPressed: () {
                                   setState(() => item.isShared = !item.isShared);
                                   widget.onItemUpdated();
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text(item.isShared ? 'Añadido a tus compartidos' : 'Quitado de compartidos')),
-                                  );
                                 },
                               ),
                               IconButton(
@@ -1026,7 +1031,7 @@ class _AbyssalHomeState extends State<AbyssalHome> {
 
       // 1: BÓVEDA OFFLINE
       vaultList.isEmpty
-          ? const Center(child: Text('Tu Bóveda offline está vacía. Guarda contenido con el marcador.'))
+          ? const Center(child: Text('Tu Bóveda offline está vacía.'))
           : ListView.builder(
               itemCount: vaultList.length,
               itemBuilder: (_, i) {
@@ -1044,7 +1049,7 @@ class _AbyssalHomeState extends State<AbyssalHome> {
               },
             ),
 
-      // 2: PERFIL UNIFICADO (Tus cuentas iniciadas, Likes, Compartidos y Comentarios)
+      // 2: PERFIL UNIFICADO
       DefaultTabController(
         length: 3,
         child: Column(
@@ -1052,24 +1057,17 @@ class _AbyssalHomeState extends State<AbyssalHome> {
             Container(
               padding: const EdgeInsets.all(12),
               color: Colors.white.withOpacity(0.03),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('Mis Cuentas Conectadas (Toca para ver tu perfil real)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                  const SizedBox(height: 8),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        _profileChip('TikTok', 'https://www.tiktok.com/profile'),
-                        _profileChip('YouTube', 'https://m.youtube.com/feed/library'),
-                        _profileChip('Instagram', 'https://www.instagram.com/accounts/edit/'),
-                        _profileChip('Threads', 'https://www.threads.net/'),
-                        _profileChip('Reddit', 'https://www.reddit.com/user/me/'),
-                      ],
-                    ),
-                  ),
-                ],
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    _profileChip('TikTok', 'https://www.tiktok.com/profile'),
+                    _profileChip('YouTube', 'https://www.youtube.com/feed/you'),
+                    _profileChip('Instagram', 'https://www.instagram.com/'),
+                    _profileChip('Threads', 'https://www.threads.net/'),
+                    _profileChip('Reddit', 'https://www.reddit.com/user/me/'),
+                  ],
+                ),
               ),
             ),
             TabBar(
@@ -1082,9 +1080,9 @@ class _AbyssalHomeState extends State<AbyssalHome> {
             Expanded(
               child: TabBarView(
                 children: [
-                  _buildSimpleItemList(likedList, 'Aún no has dado Me gusta a ninguna publicación.'),
-                  _buildSimpleItemList(widget.feedItems.where((e) => e.isShared).toList(), 'Aún no has compartido publicaciones.'),
-                  _buildSimpleItemList(commentedList, 'Aún no has comentado en ninguna publicación.'),
+                  _buildSimpleItemList(likedList, 'Aún no tienes Likes guardados.'),
+                  _buildSimpleItemList(widget.feedItems.where((e) => e.isShared).toList(), 'Aún no tienes Compartidos.'),
+                  _buildSimpleItemList(commentedList, 'Aún no tienes Comentarios.'),
                 ],
               ),
             ),
@@ -1092,14 +1090,14 @@ class _AbyssalHomeState extends State<AbyssalHome> {
         ),
       ),
 
-      // 3: AJUSTES Y GESTIÓN DE FUENTES
+      // 3: AJUSTES Y FUENTES
       ListView(
         padding: const EdgeInsets.all(12),
         children: [
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Fuentes y Redes', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              const Text('Fuentes en tu Para Ti', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
               FilledButton.icon(
                 onPressed: _openAddSourceModal,
                 icon: const Icon(Icons.add),
@@ -1124,7 +1122,6 @@ class _AbyssalHomeState extends State<AbyssalHome> {
                       ),
                       IconButton(
                         icon: const Icon(Icons.delete_forever, color: Colors.redAccent),
-                        tooltip: 'Eliminar página',
                         onPressed: () {
                           final updated = widget.sources.where((item) => item.id != s.id).toList();
                           widget.onSourcesChanged(updated);
@@ -1167,7 +1164,7 @@ class _AbyssalHomeState extends State<AbyssalHome> {
             ),
           ),
           const Divider(height: 28),
-          const Text('Respaldo en Nube o Archivo (.JSON)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          const Text('Respaldo (.JSON)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
           Row(
             children: [
@@ -1216,7 +1213,7 @@ class _AbyssalHomeState extends State<AbyssalHome> {
         selectedIndex: tabIndex,
         onDestinationSelected: (i) => setState(() => tabIndex = i),
         destinations: const [
-          NavigationDestination(icon: Icon(Icons.dynamic_feed), label: 'Feed'),
+          NavigationDestination(icon: Icon(Icons.whatshot), label: 'Para Ti'),
           NavigationDestination(icon: Icon(Icons.inventory_2), label: 'Bóveda'),
           NavigationDestination(icon: Icon(Icons.person), label: 'Perfil'),
           NavigationDestination(icon: Icon(Icons.tune), label: 'Ajustes'),
@@ -1281,13 +1278,13 @@ class _CustomAutoDetectFormState extends State<_CustomAutoDetectForm> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        const Text('Pega cualquier enlace y Abyssal lo configurará solo:', style: TextStyle(fontWeight: FontWeight.bold)),
+        const Text('Pega cualquier enlace y se integrará directo en tu Para Ti:', style: TextStyle(fontWeight: FontWeight.bold)),
         const SizedBox(height: 12),
         TextField(
           controller: urlCtrl,
           onChanged: _analyzeLink,
           decoration: const InputDecoration(
-            labelText: 'Enlace (YouTube, Reddit, TikTok, IG, Threads o Web)',
+            labelText: 'Enlace (TikTok, YouTube, Reddit, IG, Threads o Web)',
             hintText: 'https://...',
             border: OutlineInputBorder(),
           ),
@@ -1315,7 +1312,7 @@ class _CustomAutoDetectFormState extends State<_CustomAutoDetectForm> {
         FilledButton.icon(
           onPressed: detectedPreview == null ? null : () => widget.onAdd(detectedPreview!),
           icon: const Icon(Icons.bolt),
-          label: const Text('Conectar automáticamente'),
+          label: const Text('Conectar al Para Ti'),
         ),
       ],
     );
@@ -1341,21 +1338,51 @@ class InAppPortalScreen extends StatefulWidget {
 class _InAppPortalScreenState extends State<InAppPortalScreen> {
   late final WebViewController controller;
   bool loadingPage = true;
+  String? errorMessage;
 
   @override
   void initState() {
     super.initState();
-    controller = WebViewController()
+    final params = const PlatformWebViewControllerCreationParams();
+    final webCtrl = WebViewController.fromPlatformCreationParams(params);
+
+    if (webCtrl.platform is AndroidWebViewController) {
+      final androidCtrl = webCtrl.platform as AndroidWebViewController;
+      androidCtrl.setMediaPlaybackRequiresUserGesture(false);
+      AndroidWebViewCookieManager().setAcceptThirdPartyCookies(androidCtrl, true);
+    }
+
+    webCtrl
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setUserAgent('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36')
+      ..setUserAgent(
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36')
       ..setNavigationDelegate(
         NavigationDelegate(
+          onPageStarted: (_) {
+            if (mounted) {
+              setState(() {
+                loadingPage = true;
+                errorMessage = null;
+              });
+            }
+          },
           onPageFinished: (_) {
             if (mounted) setState(() => loadingPage = false);
+          },
+          onWebResourceError: (err) {
+            // Ignora errores menores de subrecursos si la página principal ya cargó
+            if (err.isForMainFrame == true && mounted) {
+              setState(() {
+                loadingPage = false;
+                errorMessage = '${err.description} (${err.errorCode})';
+              });
+            }
           },
         ),
       )
       ..loadRequest(Uri.parse(widget.initialUrl));
+
+    controller = webCtrl;
   }
 
   @override
@@ -1364,10 +1391,19 @@ class _InAppPortalScreenState extends State<InAppPortalScreen> {
       appBar: AppBar(
         title: Text(widget.title, style: const TextStyle(fontSize: 15)),
         actions: [
-          IconButton(icon: const Icon(Icons.arrow_back), onPressed: () async {
-            if (await controller.canGoBack()) controller.goBack();
-          }),
-          IconButton(icon: const Icon(Icons.refresh), onPressed: () => controller.reload()),
+          IconButton(
+            icon: const Icon(Icons.arrow_back),
+            onPressed: () async {
+              if (await controller.canGoBack()) controller.goBack();
+            },
+          ),
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            onPressed: () {
+              setState(() => errorMessage = null);
+              controller.reload();
+            },
+          ),
           if (widget.onConfirmLogin != null)
             TextButton(
               onPressed: () {
@@ -1382,6 +1418,29 @@ class _InAppPortalScreenState extends State<InAppPortalScreen> {
         children: [
           WebViewWidget(controller: controller),
           if (loadingPage) const LinearProgressIndicator(),
+          if (errorMessage != null)
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.warning_amber_rounded, size: 42, color: Colors.amberAccent),
+                    const SizedBox(height: 8),
+                    Text(errorMessage!, textAlign: TextAlign.center),
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: () {
+                        setState(() => errorMessage = null);
+                        controller.reload();
+                      },
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Reintentar'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
         ],
       ),
     );
