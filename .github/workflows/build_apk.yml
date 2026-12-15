@@ -30,9 +30,15 @@ jobs:
           sed -i 's/^name: .*/name: abyssal/' pubspec.yaml
           flutter create --platforms=android --project-name abyssal .
 
-      - name: Actualizar AGP, compileSdk, Kotlin y nombre de app
+      - name: Actualizar Gradle Wrapper, AGP, compileSdk, Kotlin y nombre de app
         run: |
-          # Subir Android Gradle Plugin a 8.3.2 (requerido por androidx.webkit:webkit:1.14.0)
+          # Subir Gradle Wrapper a 8.6 para emparejar con AGP 8.3.2
+          if [ -f android/gradle/wrapper/gradle-wrapper.properties ]; then
+            sed -i 's/gradle-[0-9.]*-all\.zip/gradle-8.6-all.zip/' android/gradle/wrapper/gradle-wrapper.properties
+            sed -i 's/gradle-[0-9.]*-bin\.zip/gradle-8.6-all.zip/' android/gradle/wrapper/gradle-wrapper.properties
+          fi
+
+          # Subir Android Gradle Plugin a 8.3.2 y Kotlin a 1.9.24
           if [ -f android/settings.gradle ]; then
             sed -i 's/com.android.application" version "[^"]*"/com.android.application" version "8.3.2"/' android/settings.gradle
             sed -i 's/org.jetbrains.kotlin.android" version "[^"]*"/org.jetbrains.kotlin.android" version "1.9.24"/' android/settings.gradle
