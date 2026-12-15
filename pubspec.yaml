@@ -1,8 +1,8 @@
 # Esta version fue optimizada en exclusiva por: Gemini AI
-name: omnifeed_app
-description: Feed unificado personalizable con doble sistema offline y respaldo.
+name: abyssal
+description: Abyssal - Feed unificado, redes sociales, doble sistema offline y perfil.
 publish_to: 'none'
-version: 1.0.0+1
+version: 2.0.0+2
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
@@ -16,6 +16,7 @@ dependencies:
   path_provider: ^2.1.4
   shared_preferences: ^2.3.2
   file_picker: ^8.1.2
+  webview_flutter: ^4.10.0
 
 flutter:
   uses-material-design: true
