@@ -25,6 +25,13 @@ jobs:
           channel: 'stable'
           flutter-version: '3.24.0'
 
+      - name: Generar estructura Android
+        run: flutter create --platforms=android .
+
+      - name: Asegurar permiso de Internet
+        run: |
+          sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"\/>\n    <application/' android/app/src/main/AndroidManifest.xml
+
       - name: Instalar dependencias
         run: flutter pub get
 
