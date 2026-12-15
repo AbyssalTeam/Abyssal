@@ -30,9 +30,19 @@ jobs:
           sed -i 's/^name: .*/name: abyssal/' pubspec.yaml
           flutter create --platforms=android --project-name abyssal .
 
-      - name: Actualizar compileSdk, Kotlin y nombre de app
+      - name: Actualizar AGP, compileSdk, Kotlin y nombre de app
         run: |
-          # Subir compileSdk y targetSdk a 35 en app/build.gradle (Groovy o Kotlin DSL)
+          # Subir Android Gradle Plugin a 8.3.2 (requerido por androidx.webkit:webkit:1.14.0)
+          if [ -f android/settings.gradle ]; then
+            sed -i 's/com.android.application" version "[^"]*"/com.android.application" version "8.3.2"/' android/settings.gradle
+            sed -i 's/org.jetbrains.kotlin.android" version "[^"]*"/org.jetbrains.kotlin.android" version "1.9.24"/' android/settings.gradle
+          fi
+          if [ -f android/settings.gradle.kts ]; then
+            sed -i 's/com.android.application" version "[^"]*"/com.android.application" version "8.3.2"/' android/settings.gradle.kts
+            sed -i 's/org.jetbrains.kotlin.android" version "[^"]*"/org.jetbrains.kotlin.android" version "1.9.24"/' android/settings.gradle.kts
+          fi
+
+          # Subir compileSdk y targetSdk a 35
           if [ -f android/app/build.gradle ]; then
             sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 35/' android/app/build.gradle
             sed -i 's/compileSdk flutter.compileSdkVersion/compileSdk 35/' android/app/build.gradle
@@ -42,17 +52,6 @@ jobs:
           if [ -f android/app/build.gradle.kts ]; then
             sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 35/' android/app/build.gradle.kts
             sed -i 's/targetSdk = flutter.targetSdkVersion/targetSdk = 35/' android/app/build.gradle.kts
-          fi
-
-          # Subir versión de Kotlin a 1.9.24 para compatibilidad con plugins actuales
-          if [ -f android/settings.gradle ]; then
-            sed -i 's/org.jetbrains.kotlin.android" version "[^"]*"/org.jetbrains.kotlin.android" version "1.9.24"/' android/settings.gradle
-          fi
-          if [ -f android/settings.gradle.kts ]; then
-            sed -i 's/org.jetbrains.kotlin.android" version "[^"]*"/org.jetbrains.kotlin.android" version "1.9.24"/' android/settings.gradle.kts
-          fi
-          if [ -f android/build.gradle ]; then
-            sed -i "s/ext.kotlin_version = '[^']*'/ext.kotlin_version = '1.9.24'/" android/build.gradle
           fi
 
           # Nombre visible de la app: Abyssal + permisos de red
