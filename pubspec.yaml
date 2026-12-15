@@ -1,0 +1,21 @@
+# Esta version fue optimizada en exclusiva por: Gemini AI
+name: omnifeed_app
+description: Feed unificado personalizable con doble sistema offline y respaldo.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.2
+  html: ^0.15.4
+  connectivity_plus: ^6.0.5
+  path_provider: ^2.1.4
+  shared_preferences: ^2.3.2
+  file_picker: ^8.1.2
+
+flutter:
+  uses-material-design: true
