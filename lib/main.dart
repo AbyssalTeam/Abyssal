@@ -1,6 +1,8 @@
 // Esta version fue optimizada en exclusiva por: Gemini AI
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:html/parser.dart' as html_parser;
@@ -13,8 +15,13 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 void main() {
-  runApp(const AbyssalApp());
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const AbyssalRootApp());
 }
+
+// ============================================================================
+// CAPA 1: MODELOS DE DATOS (lib/models/abyssal_models.dart)
+// ============================================================================
 
 enum SourceType { redditJson, youtubeRss, htmlAuto, webPlatform }
 
@@ -141,19 +148,52 @@ class FeedItem {
       );
 }
 
-class AbyssalApp extends StatefulWidget {
-  const AbyssalApp({super.key});
+class AbyssalSettings {
+  String operatorName;
+  bool setupCompleted;
+  int gridColumns;
+  bool blurThumbnails;
+  bool autoCacheOnWifi;
+  int maxWifiPreload;
+  int accentSeedIndex;
 
-  @override
-  State<AbyssalApp> createState() => _AbyssalAppState();
+  AbyssalSettings({
+    this.operatorName = 'Explorador',
+    this.setupCompleted = false,
+    this.gridColumns = 1,
+    this.blurThumbnails = false,
+    this.autoCacheOnWifi = true,
+    this.maxWifiPreload = 15,
+    this.accentSeedIndex = 0,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'operatorName': operatorName,
+        'setupCompleted': setupCompleted,
+        'gridColumns': gridColumns,
+        'blurThumbnails': blurThumbnails,
+        'autoCacheOnWifi': autoCacheOnWifi,
+        'maxWifiPreload': maxWifiPreload,
+        'accentSeedIndex': accentSeedIndex,
+      };
+
+  factory AbyssalSettings.fromJson(Map<String, dynamic> j) => AbyssalSettings(
+        operatorName: j['operatorName'] ?? 'Explorador',
+        setupCompleted: j['setupCompleted'] ?? false,
+        gridColumns: j['gridColumns'] ?? 1,
+        blurThumbnails: j['blurThumbnails'] ?? false,
+        autoCacheOnWifi: j['autoCacheOnWifi'] ?? true,
+        maxWifiPreload: j['maxWifiPreload'] ?? 15,
+        accentSeedIndex: j['accentSeedIndex'] ?? 0,
+      );
 }
 
-class _AbyssalAppState extends State<AbyssalApp> {
-  int gridColumns = 1;
-  bool blurThumbnails = false;
-  bool autoCacheOnWifi = true;
-  int maxWifiPreload = 15;
+// ============================================================================
+// CAPA 2: MOTOR DE LÓGICA Y DATOS (lib/services/abyssal_engine.dart)
+// ============================================================================
 
+class AbyssalEngine extends ChangeNotifier {
+  AbyssalSettings settings = AbyssalSettings();
   List<CustomSource> sources = [
     CustomSource(
       id: 'preset_tiktok_fyp',
@@ -174,44 +214,66 @@ class _AbyssalAppState extends State<AbyssalApp> {
   ];
 
   List<FeedItem> feedItems = [];
-  bool loading = false;
-  String statusMessage = 'Listo';
+  bool isLoading = false;
+  String statusMessage = 'Iniciando núcleo...';
 
-  @override
-  void initState() {
-    super.initState();
-    _loadPreferences();
+  static const List<Color> accentPalette = [
+    Color(0xFF8B5CF6), // Nebulosa Violeta
+    Color(0xFF06B6D4), // Horizonte Cian
+    Color(0xFFF59E0B), // Corona Solar
+    Color(0xFFEC4899), // Supernova Rosa
+  ];
+
+  Color get currentAccent => accentPalette[settings.accentSeedIndex % accentPalette.length];
+
+  Future<void> initEngine() async {
+    final prefs = await SharedPreferences.getInstance();
+    final rawSettings = prefs.getString('abyssal_settings');
+    if (rawSettings != null) {
+      settings = AbyssalSettings.fromJson(jsonDecode(rawSettings));
+    }
+    final rawSources = prefs.getString('abyssal_sources');
+    if (rawSources != null) {
+      final list = jsonDecode(rawSources) as List;
+      sources = list.map((e) => CustomSource.fromJson(e)).toList();
+    }
+    final rawItems = prefs.getString('abyssal_feed_items');
+    if (rawItems != null) {
+      final list = jsonDecode(rawItems) as List;
+      feedItems = list.map((e) => FeedItem.fromJson(e)).toList();
+    }
+    notifyListeners();
+    if (settings.setupCompleted) {
+      await refreshFeed();
+    }
   }
 
-  Future<void> _loadPreferences() async {
+  Future<void> persistAll() async {
     final prefs = await SharedPreferences.getInstance();
-    setState(() {
-      gridColumns = prefs.getInt('gridColumns') ?? 1;
-      blurThumbnails = prefs.getBool('blurThumbnails') ?? false;
-      autoCacheOnWifi = prefs.getBool('autoCacheOnWifi') ?? true;
-      maxWifiPreload = prefs.getInt('maxWifiPreload') ?? 15;
-      final savedSources = prefs.getString('sources');
-      if (savedSources != null) {
-        final list = jsonDecode(savedSources) as List;
-        sources = list.map((e) => CustomSource.fromJson(e)).toList();
-      }
-      final savedItems = prefs.getString('feedItems');
-      if (savedItems != null) {
-        final list = jsonDecode(savedItems) as List;
-        feedItems = list.map((e) => FeedItem.fromJson(e)).toList();
-      }
-    });
+    await prefs.setString('abyssal_settings', jsonEncode(settings.toJson()));
+    await prefs.setString('abyssal_sources', jsonEncode(sources.map((s) => s.toJson()).toList()));
+    await prefs.setString('abyssal_feed_items', jsonEncode(feedItems.map((i) => i.toJson()).toList()));
+    notifyListeners();
+  }
+
+  Future<void> completeSetup({
+    required String operatorName,
+    required bool autoCacheWifi,
+    required int accentIndex,
+    required List<CustomSource> selectedSources,
+  }) async {
+    settings.operatorName = operatorName.trim().isEmpty ? 'Explorador' : operatorName.trim();
+    settings.autoCacheOnWifi = autoCacheWifi;
+    settings.accentSeedIndex = accentIndex;
+    settings.setupCompleted = true;
+    sources = selectedSources;
+    await persistAll();
     await refreshFeed();
   }
 
-  Future<void> _savePreferences() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt('gridColumns', gridColumns);
-    await prefs.setBool('blurThumbnails', blurThumbnails);
-    await prefs.setBool('autoCacheOnWifi', autoCacheOnWifi);
-    await prefs.setInt('maxWifiPreload', maxWifiPreload);
-    await prefs.setString('sources', jsonEncode(sources.map((s) => s.toJson()).toList()));
-    await prefs.setString('feedItems', jsonEncode(feedItems.map((i) => i.toJson()).toList()));
+  Future<void> reopenSetupWizard() async {
+    settings.setupCompleted = false;
+    await persistAll();
   }
 
   static CustomSource smartDetectSource(String rawUrl, {String? customName}) {
@@ -312,20 +374,18 @@ class _AbyssalAppState extends State<AbyssalApp> {
   }
 
   Future<void> refreshFeed() async {
-    setState(() {
-      loading = true;
-      statusMessage = 'Construyendo Para Ti...';
-    });
+    isLoading = true;
+    statusMessage = 'Sincronizando Para Ti...';
+    notifyListeners();
 
     final conn = await Connectivity().checkConnectivity();
     final online = !conn.contains(ConnectivityResult.none);
     final onWifi = conn.contains(ConnectivityResult.wifi);
 
     if (!online) {
-      setState(() {
-        loading = false;
-        statusMessage = 'Sin conexión: modo local';
-      });
+      isLoading = false;
+      statusMessage = 'Sin conexión • Modo Offline activo';
+      notifyListeners();
       return;
     }
 
@@ -335,7 +395,7 @@ class _AbyssalAppState extends State<AbyssalApp> {
       try {
         if (src.type == SourceType.redditJson) {
           final url = Uri.parse('${src.baseUrl}${src.feedEndpoint}');
-          final res = await http.get(url, headers: {'User-Agent': 'AbyssalApp/2.1'}).timeout(const Duration(seconds: 12));
+          final res = await http.get(url, headers: {'User-Agent': 'AbyssalApp/2.2'}).timeout(const Duration(seconds: 12));
           if (res.statusCode == 200) {
             final data = jsonDecode(res.body);
             final children = (data['data']?['children'] as List?) ?? [];
@@ -396,7 +456,6 @@ class _AbyssalAppState extends State<AbyssalApp> {
             }
           }
         } else if (src.type == SourceType.webPlatform) {
-          // Tarjeta directa integrada en el "Para ti" sin categorías ni pasos intermedios
           final fullUrl = '${src.baseUrl}${src.feedEndpoint}';
           final id = '${src.id}_direct_feed';
           final prev = feedItems.where((x) => x.id == id).firstOrNull;
@@ -404,7 +463,7 @@ class _AbyssalAppState extends State<AbyssalApp> {
             id: id,
             sourceName: src.name,
             platformKey: src.platformKey,
-            title: '${src.name} — Feed continuo',
+            title: '${src.name} — Flujo directo',
             thumbnailUrl: '',
             contentUrl: fullUrl,
             isDirectStreamCard: true,
@@ -478,17 +537,13 @@ class _AbyssalAppState extends State<AbyssalApp> {
         .toList();
 
     gathered.shuffle();
+    feedItems = [...preserved, ...gathered];
+    isLoading = false;
+    statusMessage = onWifi ? 'Para Ti • Wi-Fi listo' : 'Para Ti • En línea';
+    await persistAll();
 
-    setState(() {
-      feedItems = [...preserved, ...gathered];
-      loading = false;
-      statusMessage = onWifi ? 'Para Ti • Wi-Fi' : 'Para Ti • Conectado';
-    });
-
-    await _savePreferences();
-
-    if (autoCacheOnWifi && onWifi) {
-      _runWifiFeedCache();
+    if (settings.autoCacheOnWifi && onWifi) {
+      unawaited(_runWifiFeedCache());
     }
   }
 
@@ -499,7 +554,7 @@ class _AbyssalAppState extends State<AbyssalApp> {
 
     int count = 0;
     for (final item in feedItems) {
-      if (count >= maxWifiPreload) break;
+      if (count >= settings.maxWifiPreload) break;
       if (item.localPath != null || item.thumbnailUrl.isEmpty) continue;
       try {
         final r = await http.get(Uri.parse(item.thumbnailUrl)).timeout(const Duration(seconds: 10));
@@ -511,14 +566,13 @@ class _AbyssalAppState extends State<AbyssalApp> {
         }
       } catch (_) {}
     }
-    await _savePreferences();
-    if (mounted) setState(() {});
+    await persistAll();
   }
 
-  Future<void> _toggleVault(FeedItem item) async {
+  Future<void> toggleVault(FeedItem item) async {
     if (item.inVault) {
-      setState(() => item.inVault = false);
-      await _savePreferences();
+      item.inVault = false;
+      await persistAll();
       return;
     }
 
@@ -535,25 +589,17 @@ class _AbyssalAppState extends State<AbyssalApp> {
           item.localPath = f.path;
         }
       }
-      setState(() => item.inVault = true);
-      await _savePreferences();
-    } catch (_) {
-      setState(() => item.inVault = true);
-      await _savePreferences();
-    }
+    } catch (_) {}
+    item.inVault = true;
+    await persistAll();
   }
 
-  Future<void> _exportJson(BuildContext ctx) async {
+  Future<String> exportJson() async {
     final dir = await getApplicationDocumentsDirectory();
     final file = File('${dir.path}/abyssal_backup_${DateTime.now().millisecondsSinceEpoch}.json');
     final payload = {
       'exportedAt': DateTime.now().toIso8601String(),
-      'settings': {
-        'gridColumns': gridColumns,
-        'blurThumbnails': blurThumbnails,
-        'autoCacheOnWifi': autoCacheOnWifi,
-        'maxWifiPreload': maxWifiPreload,
-      },
+      'settings': settings.toJson(),
       'sources': sources.map((s) => s.toJson()).toList(),
       'savedItems': feedItems
           .where((i) => i.inVault || i.isLiked || i.comments.isNotEmpty)
@@ -561,152 +607,489 @@ class _AbyssalAppState extends State<AbyssalApp> {
           .toList(),
     };
     await file.writeAsString(const JsonEncoder.withIndent('  ').convert(payload));
-    if (ctx.mounted) {
-      ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text('Exportado en: ${file.path}')));
-    }
+    return file.path;
   }
 
-  Future<void> _importJson(BuildContext ctx) async {
+  Future<bool> importJson() async {
     final picked = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['json']);
-    if (picked == null || picked.files.single.path == null) return;
+    if (picked == null || picked.files.single.path == null) return false;
     final raw = await File(picked.files.single.path!).readAsString();
     final data = jsonDecode(raw) as Map<String, dynamic>;
 
-    setState(() {
-      if (data['sources'] != null) {
-        sources = (data['sources'] as List).map((e) => CustomSource.fromJson(e)).toList();
-      }
-      if (data['savedItems'] != null) {
-        final imported = (data['savedItems'] as List).map((e) => FeedItem.fromJson(e)).toList();
-        for (final item in imported) {
-          if (!feedItems.any((existing) => existing.id == item.id)) {
-            feedItems.insert(0, item);
-          }
+    if (data['sources'] != null) {
+      sources = (data['sources'] as List).map((e) => CustomSource.fromJson(e)).toList();
+    }
+    if (data['savedItems'] != null) {
+      final imported = (data['savedItems'] as List).map((e) => FeedItem.fromJson(e)).toList();
+      for (final item in imported) {
+        if (!feedItems.any((existing) => existing.id == item.id)) {
+          feedItems.insert(0, item);
         }
       }
-      final settings = data['settings'] as Map<String, dynamic>?;
-      if (settings != null) {
-        gridColumns = settings['gridColumns'] ?? gridColumns;
-        blurThumbnails = settings['blurThumbnails'] ?? blurThumbnails;
-        autoCacheOnWifi = settings['autoCacheOnWifi'] ?? autoCacheOnWifi;
-        maxWifiPreload = settings['maxWifiPreload'] ?? maxWifiPreload;
-      }
-    });
-    await _savePreferences();
-    if (ctx.mounted) {
-      ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Respaldo restaurado')));
     }
+    if (data['settings'] != null) {
+      settings = AbyssalSettings.fromJson(data['settings'] as Map<String, dynamic>);
+      settings.setupCompleted = true;
+    }
+    await persistAll();
+    return true;
+  }
+}
+
+// ============================================================================
+// CAPA 3: APARIENCIA, ANIMACIONES Y PANTALLAS (lib/screens + lib/widgets)
+// ============================================================================
+
+class AbyssalRootApp extends StatefulWidget {
+  const AbyssalRootApp({super.key});
+
+  @override
+  State<AbyssalRootApp> createState() => _AbyssalRootAppState();
+}
+
+class _AbyssalRootAppState extends State<AbyssalRootApp> {
+  final AbyssalEngine engine = AbyssalEngine();
+  bool booted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    engine.initEngine().then((_) {
+      if (mounted) setState(() => booted = true);
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      title: 'Abyssal',
-      theme: ThemeData.dark(useMaterial3: true).copyWith(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurpleAccent, brightness: Brightness.dark),
-      ),
-      home: AbyssalHome(
-        gridColumns: gridColumns,
-        blurThumbnails: blurThumbnails,
-        autoCacheOnWifi: autoCacheOnWifi,
-        maxWifiPreload: maxWifiPreload,
-        sources: sources,
-        feedItems: feedItems,
-        loading: loading,
-        statusMessage: statusMessage,
-        onRefresh: refreshFeed,
-        onToggleVault: _toggleVault,
-        onItemUpdated: () => _savePreferences(),
-        onSourcesChanged: (newList) async {
-          setState(() => sources = newList);
-          await _savePreferences();
-        },
-        onSettingsChanged: (cols, blur, wifiCache, maxPreload) async {
-          setState(() {
-            gridColumns = cols;
-            blurThumbnails = blur;
-            autoCacheOnWifi = wifiCache;
-            maxWifiPreload = maxPreload;
-          });
-          await _savePreferences();
-        },
-        onExport: _exportJson,
-        onImport: _importJson,
+    return AnimatedBuilder(
+      animation: engine,
+      builder: (context, _) {
+        final accent = engine.currentAccent;
+        return MaterialApp(
+          debugShowCheckedModeBanner: false,
+          title: 'Abyssal',
+          themeMode: ThemeMode.dark,
+          darkTheme: ThemeData(
+            useMaterial3: true,
+            brightness: Brightness.dark,
+            colorScheme: ColorScheme.fromSeed(
+              seedColor: accent,
+              brightness: Brightness.dark,
+              surface: const Color(0xFF090A0F),
+            ),
+            scaffoldBackgroundColor: const Color(0xFF090A0F),
+          ),
+          home: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 550),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            child: !booted
+                ? const _BootSplashScreen(key: ValueKey('splash'))
+                : (!engine.settings.setupCompleted
+                    ? SetupWizardScreen(key: const ValueKey('oobe'), engine: engine)
+                    : AbyssalHomeScreen(key: const ValueKey('home'), engine: engine)),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _BootSplashScreen extends StatefulWidget {
+  const _BootSplashScreen({super.key});
+
+  @override
+  State<_BootSplashScreen> createState() => _BootSplashScreenState();
+}
+
+class _BootSplashScreenState extends State<_BootSplashScreen> with SingleTickerProviderStateMixin {
+  late final AnimationController ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    ctrl = AnimationController(vsync: this, duration: const Duration(seconds: 2))..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: CosmicBackdrop(
+        accent: const Color(0xFF8B5CF6),
+        child: Center(
+          child: ScaleTransition(
+            scale: Tween(begin: 0.94, end: 1.04).animate(CurvedAnimation(parent: ctrl, curve: Curves.easeInOut)),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(22),
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white24, width: 1.5),
+                    boxShadow: [BoxShadow(color: const Color(0xFF8B5CF6).withOpacity(0.35), blurRadius: 36)],
+                  ),
+                  child: const Icon(Icons.blur_on, size: 54, color: Colors.white),
+                ),
+                const SizedBox(height: 18),
+                const Text('ABYSSAL', style: TextStyle(fontSize: 24, letterSpacing: 6, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 8),
+                const Text('Inicializando sistema...', style: TextStyle(color: Colors.white60, fontSize: 13)),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
 }
 
-class AbyssalHome extends StatefulWidget {
-  final int gridColumns;
-  final bool blurThumbnails;
-  final bool autoCacheOnWifi;
-  final int maxWifiPreload;
-  final List<CustomSource> sources;
-  final List<FeedItem> feedItems;
-  final bool loading;
-  final String statusMessage;
-  final VoidCallback onRefresh;
-  final Function(FeedItem) onToggleVault;
-  final VoidCallback onItemUpdated;
-  final Function(List<CustomSource>) onSourcesChanged;
-  final Function(int, bool, bool, int) onSettingsChanged;
-  final Function(BuildContext) onExport;
-  final Function(BuildContext) onImport;
-
-  const AbyssalHome({
-    super.key,
-    required this.gridColumns,
-    required this.blurThumbnails,
-    required this.autoCacheOnWifi,
-    required this.maxWifiPreload,
-    required this.sources,
-    required this.feedItems,
-    required this.loading,
-    required this.statusMessage,
-    required this.onRefresh,
-    required this.onToggleVault,
-    required this.onItemUpdated,
-    required this.onSourcesChanged,
-    required this.onSettingsChanged,
-    required this.onExport,
-    required this.onImport,
-  });
+// Asistente inicial tipo Windows recién instalado (OOBE multi-paso)
+class SetupWizardScreen extends StatefulWidget {
+  final AbyssalEngine engine;
+  const SetupWizardScreen({super.key, required this.engine});
 
   @override
-  State<AbyssalHome> createState() => _AbyssalHomeState();
+  State<SetupWizardScreen> createState() => _SetupWizardScreenState();
 }
 
-class _AbyssalHomeState extends State<AbyssalHome> {
-  int tabIndex = 0;
+class _SetupWizardScreenState extends State<SetupWizardScreen> {
+  final PageController pageCtrl = PageController();
+  int step = 0;
 
-  void _openInAppWebView(String url, String title, {VoidCallback? onLoginConfirmed}) {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => InAppPortalScreen(
-          initialUrl: url,
-          title: title,
-          onConfirmLogin: onLoginConfirmed,
+  late final TextEditingController nameCtrl;
+  int selectedAccent = 0;
+  bool wifiCache = true;
+
+  final Map<String, bool> starterPresets = {
+    'tiktok': true,
+    'youtube': true,
+    'reddit': true,
+    'instagram': false,
+    'threads': false,
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    nameCtrl = TextEditingController(text: widget.engine.settings.operatorName);
+    selectedAccent = widget.engine.settings.accentSeedIndex;
+    wifiCache = widget.engine.settings.autoCacheOnWifi;
+  }
+
+  void _nextStep() {
+    if (step < 3) {
+      pageCtrl.nextPage(duration: const Duration(milliseconds: 380), curve: Curves.easeOutCubic);
+    } else {
+      _finishSetup();
+    }
+  }
+
+  void _prevStep() {
+    if (step > 0) {
+      pageCtrl.previousPage(duration: const Duration(milliseconds: 350), curve: Curves.easeOutCubic);
+    }
+  }
+
+  Future<void> _finishSetup() async {
+    final chosen = <CustomSource>[];
+    if (starterPresets['tiktok'] == true) {
+      chosen.add(CustomSource(
+        id: 'preset_tiktok',
+        name: 'TikTok Para Ti',
+        platformKey: 'tiktok',
+        baseUrl: 'https://www.tiktok.com',
+        feedEndpoint: '/foryou',
+        type: SourceType.webPlatform,
+      ));
+    }
+    if (starterPresets['youtube'] == true) {
+      chosen.add(CustomSource(
+        id: 'preset_youtube',
+        name: 'YouTube',
+        platformKey: 'youtube',
+        baseUrl: 'https://www.youtube.com',
+        feedEndpoint: '/',
+        type: SourceType.webPlatform,
+      ));
+    }
+    if (starterPresets['reddit'] == true) {
+      chosen.add(CustomSource(
+        id: 'preset_reddit',
+        name: 'Reddit Popular',
+        platformKey: 'reddit',
+        baseUrl: 'https://www.reddit.com',
+        feedEndpoint: '/r/popular.json',
+        type: SourceType.redditJson,
+      ));
+    }
+    if (starterPresets['instagram'] == true) {
+      chosen.add(CustomSource(
+        id: 'preset_ig',
+        name: 'Instagram',
+        platformKey: 'instagram',
+        baseUrl: 'https://www.instagram.com',
+        feedEndpoint: '/',
+        type: SourceType.webPlatform,
+      ));
+    }
+    if (starterPresets['threads'] == true) {
+      chosen.add(CustomSource(
+        id: 'preset_threads',
+        name: 'Threads',
+        platformKey: 'threads',
+        baseUrl: 'https://www.threads.net',
+        feedEndpoint: '/',
+        type: SourceType.webPlatform,
+      ));
+    }
+
+    await widget.engine.completeSetup(
+      operatorName: nameCtrl.text,
+      autoCacheWifi: wifiCache,
+      accentIndex: selectedAccent,
+      selectedSources: chosen,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = AbyssalEngine.accentPalette[selectedAccent];
+    return Scaffold(
+      body: CosmicBackdrop(
+        accent: accent,
+        child: SafeArea(
+          child: Column(
+            children: [
+              // Indicador superior estilo instalador
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('CONFIGURACIÓN DE ABYSSAL', style: TextStyle(fontSize: 11, letterSpacing: 2, color: Colors.white60)),
+                        Text('Paso ${step + 1} de 4', style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    TweenAnimationBuilder<double>(
+                      tween: Tween(begin: 0, end: (step + 1) / 4),
+                      duration: const Duration(milliseconds: 350),
+                      builder: (_, val, __) => ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: LinearProgressIndicator(value: val, minHeight: 5, color: accent),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              Expanded(
+                child: PageView(
+                  controller: pageCtrl,
+                  physics: const NeverScrollableScrollPhysics(),
+                  onPageChanged: (i) => setState(() => step = i),
+                  children: [
+                    // Pantalla 1: Bienvenida e identidad
+                    _wizardPadding(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(Icons.auto_awesome, size: 48, color: accent),
+                          const SizedBox(height: 16),
+                          const Text('¡Te damos la bienvenida a Abyssal!', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold, height: 1.15)),
+                          const SizedBox(height: 10),
+                          const Text('Prepararemos tu feed combinado, bóveda offline y espacios conectados en unos segundos.', style: TextStyle(color: Colors.white70)),
+                          const SizedBox(height: 24),
+                          TextField(
+                            controller: nameCtrl,
+                            decoration: const InputDecoration(
+                              labelText: '¿Cómo quieres que te llame el sistema?',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // Pantalla 2: Estilo visual y acento cósmico
+                    _wizardPadding(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(Icons.palette_outlined, size: 46, color: accent),
+                          const SizedBox(height: 14),
+                          const Text('Elige tu energía visual', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 8),
+                          const Text('Podrás cambiar esto cuando quieras desde Ajustes.', style: TextStyle(color: Colors.white70)),
+                          const SizedBox(height: 24),
+                          Wrap(
+                            spacing: 12,
+                            runSpacing: 12,
+                            children: List.generate(AbyssalEngine.accentPalette.length, (i) {
+                              final c = AbyssalEngine.accentPalette[i];
+                              final active = selectedAccent == i;
+                              return GestureDetector(
+                                onTap: () => setState(() => selectedAccent = i),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 220),
+                                  width: 64,
+                                  height: 64,
+                                  decoration: BoxDecoration(
+                                    color: c.withOpacity(0.25),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(color: active ? Colors.white : c, width: active ? 3 : 1.5),
+                                  ),
+                                  child: active ? const Icon(Icons.check, color: Colors.white) : null,
+                                ),
+                              );
+                            }),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // Pantalla 3: Redes y fuentes iniciales para el "Para Ti"
+                    _wizardPadding(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const SizedBox(height: 12),
+                          Icon(Icons.hub_outlined, size: 42, color: accent),
+                          const SizedBox(height: 10),
+                          const Text('Conecta tu Para Ti inicial', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 6),
+                          const Text('Aparecerán mezcladas directamente en tu feed principal.', style: TextStyle(color: Colors.white70)),
+                          const SizedBox(height: 14),
+                          Expanded(
+                            child: ListView(
+                              children: starterPresets.keys.map((key) {
+                                final label = {
+                                  'tiktok': 'TikTok Para Ti',
+                                  'youtube': 'YouTube',
+                                  'reddit': 'Reddit Popular',
+                                  'instagram': 'Instagram',
+                                  'threads': 'Threads',
+                                }[key]!;
+                                return Card(
+                                  child: CheckboxListTile(
+                                    title: Text(label),
+                                    value: starterPresets[key],
+                                    activeColor: accent,
+                                    onChanged: (v) => setState(() => starterPresets[key] = v ?? false),
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // Pantalla 4: Privacidad, Offline Wi-Fi y Listo
+                    _wizardPadding(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(Icons.offline_pin_outlined, size: 48, color: accent),
+                          const SizedBox(height: 14),
+                          const Text('Modo Offline y últimos ajustes', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 10),
+                          const Text('Abyssal separa tu caché automática en Wi-Fi de tu Bóveda manual permanente.', style: TextStyle(color: Colors.white70)),
+                          const SizedBox(height: 18),
+                          Card(
+                            child: SwitchListTile(
+                              title: const Text('Precarga automática en Wi-Fi'),
+                              subtitle: const Text('Prepara contenido del feed cuando hay Wi-Fi'),
+                              value: wifiCache,
+                              activeColor: accent,
+                              onChanged: (v) => setState(() => wifiCache = v),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              // Barra inferior de navegación del asistente
+              Padding(
+                padding: const EdgeInsets.all(20),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    if (step > 0)
+                      OutlinedButton(onPressed: _prevStep, child: const Text('Atrás'))
+                    else
+                      const SizedBox(width: 80),
+                    FilledButton.icon(
+                      onPressed: _nextStep,
+                      icon: Icon(step == 3 ? Icons.check_circle : Icons.arrow_forward),
+                      label: Text(step == 3 ? 'Finalizar y entrar' : 'Siguiente'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  void _openCommentsSheet(FeedItem item) {
-    final commentCtrl = TextEditingController();
+  Widget _wizardPadding({required Widget child}) {
+    return Padding(padding: const EdgeInsets.symmetric(horizontal: 22), child: child);
+  }
+}
+
+class AbyssalHomeScreen extends StatefulWidget {
+  final AbyssalEngine engine;
+  const AbyssalHomeScreen({super.key, required this.engine});
+
+  @override
+  State<AbyssalHomeScreen> createState() => _AbyssalHomeScreenState();
+}
+
+class _AbyssalHomeScreenState extends State<AbyssalHomeScreen> {
+  int tabIndex = 0;
+
+  void _openPortal(String url, String title, {VoidCallback? onDone}) {
+    Navigator.of(context).push(
+      PageRouteBuilder(
+        pageBuilder: (_, __, ___) => PortalWebScreen(initialUrl: url, title: title, onConfirm: onDone),
+        transitionsBuilder: (_, anim, __, child) => FadeTransition(
+          opacity: anim,
+          child: SlideTransition(
+            position: Tween<Offset>(begin: const Offset(0, 0.05), end: Offset.zero).animate(anim),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openComments(FeedItem item) {
+    final ctrl = TextEditingController();
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
-          left: 16,
-          right: 16,
-          top: 16,
-        ),
+        padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom + 16, left: 16, right: 16, top: 16),
         child: StatefulBuilder(
-          builder: (ctx, setModalState) => Column(
+          builder: (ctx, setSheet) => Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -717,22 +1100,18 @@ class _AbyssalHomeState extends State<AbyssalHome> {
                   TextButton.icon(
                     onPressed: () {
                       Navigator.pop(ctx);
-                      _openInAppWebView(item.contentUrl, item.sourceName);
+                      _openPortal(item.contentUrl, item.sourceName);
                     },
                     icon: const Icon(Icons.open_in_browser, size: 18),
-                    label: const Text('Comentar en la red'),
+                    label: const Text('Abrir en red'),
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
               if (item.comments.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 16),
-                  child: Text('Sin comentarios guardados aún.', style: TextStyle(color: Colors.grey)),
-                )
+                const Padding(padding: EdgeInsets.symmetric(vertical: 14), child: Text('Sin notas aún.', style: TextStyle(color: Colors.white54)))
               else
                 ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 200),
+                  constraints: const BoxConstraints(maxHeight: 190),
                   child: ListView.builder(
                     shrinkWrap: true,
                     itemCount: item.comments.length,
@@ -745,20 +1124,14 @@ class _AbyssalHomeState extends State<AbyssalHome> {
                 ),
               Row(
                 children: [
-                  Expanded(
-                    child: TextField(
-                      controller: commentCtrl,
-                      decoration: const InputDecoration(hintText: 'Escribe un comentario...'),
-                    ),
-                  ),
+                  Expanded(child: TextField(controller: ctrl, decoration: const InputDecoration(hintText: 'Escribe una nota...'))),
                   IconButton(
                     icon: const Icon(Icons.send),
                     onPressed: () {
-                      if (commentCtrl.text.trim().isNotEmpty) {
-                        setModalState(() => item.comments.add(commentCtrl.text.trim()));
-                        setState(() {});
-                        widget.onItemUpdated();
-                        commentCtrl.clear();
+                      if (ctrl.text.trim().isNotEmpty) {
+                        setSheet(() => item.comments.add(ctrl.text.trim()));
+                        widget.engine.persistAll();
+                        ctrl.clear();
                       }
                     },
                   ),
@@ -771,7 +1144,7 @@ class _AbyssalHomeState extends State<AbyssalHome> {
     );
   }
 
-  void _openAddSourceModal() {
+  void _openAddModal() {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -780,7 +1153,7 @@ class _AbyssalHomeState extends State<AbyssalHome> {
         child: Padding(
           padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
           child: SizedBox(
-            height: 480,
+            height: 490,
             child: Column(
               children: [
                 const TabBar(
@@ -795,58 +1168,19 @@ class _AbyssalHomeState extends State<AbyssalHome> {
                       ListView(
                         padding: const EdgeInsets.all(12),
                         children: [
-                          _presetTile(
-                            ctx,
-                            name: 'TikTok Para Ti',
-                            subtitle: 'Inicia sesión y agrégala directo al Para Ti',
-                            platformKey: 'tiktok',
-                            loginUrl: 'https://www.tiktok.com/login',
-                            feedUrl: 'https://www.tiktok.com/foryou',
-                            type: SourceType.webPlatform,
-                          ),
-                          _presetTile(
-                            ctx,
-                            name: 'YouTube',
-                            subtitle: 'Inicia sesión y súmala directo al Para Ti',
-                            platformKey: 'youtube',
-                            loginUrl: 'https://accounts.google.com/ServiceLogin?service=youtube',
-                            feedUrl: 'https://www.youtube.com',
-                            type: SourceType.webPlatform,
-                          ),
-                          _presetTile(
-                            ctx,
-                            name: 'Instagram',
-                            subtitle: 'Inicia sesión y súmala directo al Para Ti',
-                            platformKey: 'instagram',
-                            loginUrl: 'https://www.instagram.com/accounts/login/',
-                            feedUrl: 'https://www.instagram.com/',
-                            type: SourceType.webPlatform,
-                          ),
-                          _presetTile(
-                            ctx,
-                            name: 'Threads',
-                            subtitle: 'Inicia sesión y súmala directo al Para Ti',
-                            platformKey: 'threads',
-                            loginUrl: 'https://www.threads.net/login',
-                            feedUrl: 'https://www.threads.net/',
-                            type: SourceType.webPlatform,
-                          ),
-                          _presetTile(
-                            ctx,
-                            name: 'Reddit',
-                            subtitle: 'Feed nativo + inicio de sesión en tu cuenta',
-                            platformKey: 'reddit',
-                            loginUrl: 'https://www.reddit.com/login/',
-                            feedUrl: 'https://www.reddit.com/r/popular.json',
-                            type: SourceType.redditJson,
-                          ),
+                          _presetCard(ctx, 'TikTok Para Ti', 'tiktok', 'https://www.tiktok.com/login', 'https://www.tiktok.com/foryou', SourceType.webPlatform),
+                          _presetCard(ctx, 'YouTube', 'youtube', 'https://accounts.google.com/ServiceLogin?service=youtube', 'https://www.youtube.com', SourceType.webPlatform),
+                          _presetCard(ctx, 'Instagram', 'instagram', 'https://www.instagram.com/accounts/login/', 'https://www.instagram.com/', SourceType.webPlatform),
+                          _presetCard(ctx, 'Threads', 'threads', 'https://www.threads.net/login', 'https://www.threads.net/', SourceType.webPlatform),
+                          _presetCard(ctx, 'Reddit Popular', 'reddit', 'https://www.reddit.com/login/', 'https://www.reddit.com/r/popular.json', SourceType.redditJson),
                         ],
                       ),
-                      _CustomAutoDetectForm(
-                        onAdd: (newSource) {
-                          widget.onSourcesChanged([...widget.sources, newSource]);
-                          Navigator.pop(ctx);
-                          widget.onRefresh();
+                      _AutoDetectTab(
+                        onAdd: (src) async {
+                          widget.engine.sources.add(src);
+                          await widget.engine.persistAll();
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          await widget.engine.refreshFeed();
                         },
                       ),
                     ],
@@ -860,39 +1194,28 @@ class _AbyssalHomeState extends State<AbyssalHome> {
     );
   }
 
-  Widget _presetTile(
-    BuildContext ctx, {
-    required String name,
-    required String subtitle,
-    required String platformKey,
-    required String loginUrl,
-    required String feedUrl,
-    required SourceType type,
-  }) {
+  Widget _presetCard(BuildContext ctx, String name, String key, String loginUrl, String feedUrl, SourceType type) {
     final uri = Uri.parse(feedUrl);
     return Card(
       child: ListTile(
         leading: const Icon(Icons.public),
         title: Text(name, style: const TextStyle(fontWeight: FontWeight.bold)),
-        subtitle: Text(subtitle, style: const TextStyle(fontSize: 12)),
+        subtitle: const Text('Inicia sesión y agrégala directo al Para Ti', style: TextStyle(fontSize: 12)),
         trailing: FilledButton(
-          onPressed: () {
+          onPressed: () async {
             final src = CustomSource(
-              id: 'preset_${platformKey}_${DateTime.now().millisecondsSinceEpoch}',
+              id: 'preset_${key}_${DateTime.now().millisecondsSinceEpoch}',
               name: name,
-              platformKey: platformKey,
+              platformKey: key,
               baseUrl: '${uri.scheme}://${uri.host}',
               feedEndpoint: uri.path.isEmpty ? '/' : uri.path,
               type: type,
               isLoggedIn: true,
             );
-            widget.onSourcesChanged([...widget.sources, src]);
-            Navigator.pop(ctx);
-            _openInAppWebView(
-              loginUrl,
-              'Iniciar sesión en $name',
-              onLoginConfirmed: () => widget.onRefresh(),
-            );
+            widget.engine.sources.add(src);
+            await widget.engine.persistAll();
+            if (ctx.mounted) Navigator.pop(ctx);
+            _openPortal(loginUrl, 'Iniciar sesión • $name', onDone: () => widget.engine.refreshFeed());
           },
           child: const Text('Iniciar sesión'),
         ),
@@ -902,187 +1225,123 @@ class _AbyssalHomeState extends State<AbyssalHome> {
 
   @override
   Widget build(BuildContext context) {
-    final vaultList = widget.feedItems.where((i) => i.inVault).toList();
-    final likedList = widget.feedItems.where((i) => i.isLiked).toList();
-    final commentedList = widget.feedItems.where((i) => i.comments.isNotEmpty).toList();
+    final eng = widget.engine;
+    final accent = eng.currentAccent;
+    final vault = eng.feedItems.where((i) => i.inVault).toList();
+    final liked = eng.feedItems.where((i) => i.isLiked).toList();
+    final shared = eng.feedItems.where((i) => i.isShared).toList();
+    final commented = eng.feedItems.where((i) => i.comments.isNotEmpty).toList();
 
     final pages = [
-      // 0: FEED "PARA TI" (Todo mezclado directo, sin entrar a categorías)
+      // 0: PARA TI (Unificado directo)
       RefreshIndicator(
-        onRefresh: () async => widget.onRefresh(),
-        child: widget.feedItems.isEmpty
+        onRefresh: eng.refreshFeed,
+        child: eng.feedItems.isEmpty
             ? ListView(
                 children: const [
-                  SizedBox(height: 120),
+                  SizedBox(height: 130),
                   Center(child: Text('Tu Para Ti está vacío. Añade fuentes en Ajustes.')),
                 ],
               )
             : GridView.builder(
-                padding: const EdgeInsets.all(8),
+                padding: const EdgeInsets.all(10),
                 gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: widget.gridColumns,
-                  crossAxisSpacing: 8,
-                  mainAxisSpacing: 8,
-                  childAspectRatio: widget.gridColumns == 1 ? 1.18 : 0.72,
+                  crossAxisCount: eng.settings.gridColumns,
+                  crossAxisSpacing: 10,
+                  mainAxisSpacing: 10,
+                  childAspectRatio: eng.settings.gridColumns == 1 ? 1.16 : 0.72,
                 ),
-                itemCount: widget.feedItems.length,
+                itemCount: eng.feedItems.length,
                 itemBuilder: (_, i) {
-                  final item = widget.feedItems[i];
-                  return Card(
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: () => _openInAppWebView(item.contentUrl, item.sourceName),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(
-                            child: ColorFiltered(
-                              colorFilter: widget.blurThumbnails
-                                  ? const ColorFilter.mode(Colors.black54, BlendMode.darken)
-                                  : const ColorFilter.mode(Colors.transparent, BlendMode.dst),
-                              child: item.localPath != null && File(item.localPath!).existsSync()
-                                  ? Image.file(File(item.localPath!), fit: BoxFit.cover)
-                                  : (item.thumbnailUrl.isNotEmpty
-                                      ? Image.network(
-                                          item.thumbnailUrl,
-                                          fit: BoxFit.cover,
-                                          errorBuilder: (_, __, ___) => const Center(child: Icon(Icons.play_circle_outline, size: 42)),
-                                        )
-                                      : Container(
-                                          decoration: BoxDecoration(
-                                            gradient: LinearGradient(
-                                              colors: [
-                                                Colors.deepPurple.withOpacity(0.35),
-                                                Colors.indigo.withOpacity(0.15),
-                                              ],
-                                            ),
-                                          ),
-                                          child: Center(
-                                            child: Column(
-                                              mainAxisAlignment: MainAxisAlignment.center,
-                                              children: [
-                                                const Icon(Icons.play_arrow_rounded, size: 44),
-                                                Text(item.sourceName, style: const TextStyle(fontWeight: FontWeight.bold)),
-                                                const Text('Toca para ver en Para Ti', style: TextStyle(fontSize: 11, color: Colors.white70)),
-                                              ],
-                                            ),
-                                          ),
-                                        )),
-                            ),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(10, 8, 10, 2),
-                            child: Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            child: Text(item.sourceName, style: const TextStyle(fontSize: 11, color: Colors.grey)),
-                          ),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceAround,
-                            children: [
-                              IconButton(
-                                icon: Icon(
-                                  item.isLiked ? Icons.favorite : Icons.favorite_border,
-                                  color: item.isLiked ? Colors.pinkAccent : null,
-                                  size: 20,
-                                ),
-                                onPressed: () {
-                                  setState(() => item.isLiked = !item.isLiked);
-                                  widget.onItemUpdated();
-                                },
-                              ),
-                              IconButton(
-                                icon: Badge(
-                                  isLabelVisible: item.comments.isNotEmpty,
-                                  label: Text('${item.comments.length}'),
-                                  child: const Icon(Icons.chat_bubble_outline, size: 19),
-                                ),
-                                onPressed: () => _openCommentsSheet(item),
-                              ),
-                              IconButton(
-                                icon: Icon(
-                                  item.isShared ? Icons.repeat_on : Icons.repeat,
-                                  color: item.isShared ? Colors.tealAccent : null,
-                                  size: 20,
-                                ),
-                                onPressed: () {
-                                  setState(() => item.isShared = !item.isShared);
-                                  widget.onItemUpdated();
-                                },
-                              ),
-                              IconButton(
-                                icon: Icon(
-                                  item.inVault ? Icons.bookmark : Icons.bookmark_border,
-                                  color: item.inVault ? Colors.amberAccent : null,
-                                  size: 20,
-                                ),
-                                onPressed: () => widget.onToggleVault(item),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
+                  final item = eng.feedItems[i];
+                  return _FeedCard(
+                    item: item,
+                    accent: accent,
+                    blur: eng.settings.blurThumbnails,
+                    onOpen: () => _openPortal(item.contentUrl, item.sourceName),
+                    onLike: () {
+                      item.isLiked = !item.isLiked;
+                      eng.persistAll();
+                    },
+                    onComment: () => _openComments(item),
+                    onShare: () {
+                      item.isShared = !item.isShared;
+                      eng.persistAll();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text(item.isShared ? 'Marcado en Compartidos' : 'Quitado de Compartidos')),
+                      );
+                    },
+                    onVault: () => eng.toggleVault(item),
                   );
                 },
               ),
       ),
 
       // 1: BÓVEDA OFFLINE
-      vaultList.isEmpty
+      vault.isEmpty
           ? const Center(child: Text('Tu Bóveda offline está vacía.'))
           : ListView.builder(
-              itemCount: vaultList.length,
+              itemCount: vault.length,
               itemBuilder: (_, i) {
-                final v = vaultList[i];
-                return ListTile(
-                  leading: const Icon(Icons.lock),
-                  title: Text(v.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text(v.sourceName),
-                  onTap: () => _openInAppWebView(v.contentUrl, v.sourceName),
-                  trailing: IconButton(
-                    icon: const Icon(Icons.delete_outline),
-                    onPressed: () => widget.onToggleVault(v),
+                final v = vault[i];
+                return Card(
+                  margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                  child: ListTile(
+                    leading: Icon(Icons.lock, color: accent),
+                    title: Text(v.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(v.sourceName),
+                    onTap: () => _openPortal(v.contentUrl, v.sourceName),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: () => eng.toggleVault(v),
+                    ),
                   ),
                 );
               },
             ),
 
-      // 2: PERFIL UNIFICADO
+      // 2: PERFIL
       DefaultTabController(
         length: 3,
         child: Column(
           children: [
             Container(
-              padding: const EdgeInsets.all(12),
-              color: Colors.white.withOpacity(0.03),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    _profileChip('TikTok', 'https://www.tiktok.com/profile'),
-                    _profileChip('YouTube', 'https://www.youtube.com/feed/you'),
-                    _profileChip('Instagram', 'https://www.instagram.com/'),
-                    _profileChip('Threads', 'https://www.threads.net/'),
-                    _profileChip('Reddit', 'https://www.reddit.com/user/me/'),
-                  ],
-                ),
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(color: Colors.white.withOpacity(0.03)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Hola, ${eng.settings.operatorName}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 8),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        _chip('TikTok', 'https://www.tiktok.com/profile'),
+                        _chip('YouTube', 'https://www.youtube.com/feed/you'),
+                        _chip('Instagram', 'https://www.instagram.com/'),
+                        _chip('Threads', 'https://www.threads.net/'),
+                        _chip('Reddit', 'https://www.reddit.com/user/me/'),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
             TabBar(
               tabs: [
-                Tab(text: 'Likes (${likedList.length})'),
-                Tab(text: 'Compartidos (${widget.feedItems.where((e) => e.isShared).length})'),
-                Tab(text: 'Comentados (${commentedList.length})'),
+                Tab(text: 'Likes (${liked.length})'),
+                Tab(text: 'Compartidos (${shared.length})'),
+                Tab(text: 'Notas (${commented.length})'),
               ],
             ),
             Expanded(
               child: TabBarView(
                 children: [
-                  _buildSimpleItemList(likedList, 'Aún no tienes Likes guardados.'),
-                  _buildSimpleItemList(widget.feedItems.where((e) => e.isShared).toList(), 'Aún no tienes Compartidos.'),
-                  _buildSimpleItemList(commentedList, 'Aún no tienes Comentarios.'),
+                  _simpleList(liked, 'Sin likes registrados.'),
+                  _simpleList(shared, 'Sin compartidos registrados.'),
+                  _simpleList(commented, 'Sin notas registradas.'),
                 ],
               ),
             ),
@@ -1092,21 +1351,17 @@ class _AbyssalHomeState extends State<AbyssalHome> {
 
       // 3: AJUSTES Y FUENTES
       ListView(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(14),
         children: [
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               const Text('Fuentes en tu Para Ti', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-              FilledButton.icon(
-                onPressed: _openAddSourceModal,
-                icon: const Icon(Icons.add),
-                label: const Text('Añadir'),
-              ),
+              FilledButton.icon(onPressed: _openAddModal, icon: const Icon(Icons.add), label: const Text('Añadir')),
             ],
           ),
           const SizedBox(height: 8),
-          ...widget.sources.map((s) => Card(
+          ...eng.sources.map((s) => Card(
                 child: ListTile(
                   title: Text(s.name),
                   subtitle: Text('${s.baseUrl}${s.feedEndpoint}', maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -1115,16 +1370,17 @@ class _AbyssalHomeState extends State<AbyssalHome> {
                     children: [
                       Switch(
                         value: s.enabled,
-                        onChanged: (val) {
-                          s.enabled = val;
-                          widget.onSourcesChanged([...widget.sources]);
+                        activeColor: accent,
+                        onChanged: (v) {
+                          s.enabled = v;
+                          eng.persistAll();
                         },
                       ),
                       IconButton(
                         icon: const Icon(Icons.delete_forever, color: Colors.redAccent),
                         onPressed: () {
-                          final updated = widget.sources.where((item) => item.id != s.id).toList();
-                          widget.onSourcesChanged(updated);
+                          eng.sources.removeWhere((item) => item.id == s.id);
+                          eng.persistAll();
                         },
                       ),
                     ],
@@ -1132,55 +1388,84 @@ class _AbyssalHomeState extends State<AbyssalHome> {
                 ),
               )),
           const Divider(height: 28),
-          const Text('Sistema Offline & Apariencia', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          const Text('Asistente y Apariencia', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          ListTile(
+            leading: const Icon(Icons.desktop_windows_outlined),
+            title: const Text('Reabrir asistente inicial (estilo Windows)'),
+            onTap: eng.reopenSetupWizard,
+          ),
           SwitchListTile(
             title: const Text('Caché de Feed automática en Wi-Fi'),
-            value: widget.autoCacheOnWifi,
-            onChanged: (v) => widget.onSettingsChanged(widget.gridColumns, widget.blurThumbnails, v, widget.maxWifiPreload),
+            value: eng.settings.autoCacheOnWifi,
+            activeColor: accent,
+            onChanged: (v) {
+              eng.settings.autoCacheOnWifi = v;
+              eng.persistAll();
+            },
           ),
           ListTile(
-            title: Text('Precarga máxima en Wi-Fi: ${widget.maxWifiPreload}'),
+            title: Text('Precarga máxima en Wi-Fi: ${eng.settings.maxWifiPreload}'),
             subtitle: Slider(
               min: 5,
               max: 50,
               divisions: 9,
-              value: widget.maxWifiPreload.toDouble(),
-              onChanged: (v) => widget.onSettingsChanged(widget.gridColumns, widget.blurThumbnails, widget.autoCacheOnWifi, v.toInt()),
+              value: eng.settings.maxWifiPreload.toDouble(),
+              onChanged: (v) {
+                eng.settings.maxWifiPreload = v.toInt();
+                eng.persistAll();
+              },
             ),
           ),
           SwitchListTile(
             title: const Text('Modo discreto en miniaturas'),
-            value: widget.blurThumbnails,
-            onChanged: (v) => widget.onSettingsChanged(widget.gridColumns, v, widget.autoCacheOnWifi, widget.maxWifiPreload),
+            value: eng.settings.blurThumbnails,
+            activeColor: accent,
+            onChanged: (v) {
+              eng.settings.blurThumbnails = v;
+              eng.persistAll();
+            },
           ),
           ListTile(
-            title: Text('Columnas del Feed: ${widget.gridColumns}'),
+            title: Text('Columnas del Feed: ${eng.settings.gridColumns}'),
             subtitle: Slider(
               min: 1,
               max: 3,
               divisions: 2,
-              value: widget.gridColumns.toDouble(),
-              onChanged: (v) => widget.onSettingsChanged(v.toInt(), widget.blurThumbnails, widget.autoCacheOnWifi, widget.maxWifiPreload),
+              value: eng.settings.gridColumns.toDouble(),
+              onChanged: (v) {
+                eng.settings.gridColumns = v.toInt();
+                eng.persistAll();
+              },
             ),
           ),
           const Divider(height: 28),
-          const Text('Respaldo (.JSON)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          const Text('Portabilidad (.JSON)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
           Row(
             children: [
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: () => widget.onExport(context),
+                  onPressed: () async {
+                    final path = await eng.exportJson();
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Exportado: $path')));
+                    }
+                  },
                   icon: const Icon(Icons.upload_file),
-                  label: const Text('Exportar .JSON'),
+                  label: const Text('Exportar'),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 10),
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: () => widget.onImport(context),
+                  onPressed: () async {
+                    final ok = await eng.importJson();
+                    if (ok && context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Respaldo importado')));
+                    }
+                  },
                   icon: const Icon(Icons.file_open),
-                  label: const Text('Importar .JSON'),
+                  label: const Text('Importar'),
                 ),
               ),
             ],
@@ -1194,21 +1479,24 @@ class _AbyssalHomeState extends State<AbyssalHome> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Abyssal'),
-            Text(widget.statusMessage, style: const TextStyle(fontSize: 11, color: Colors.grey)),
+            const Text('Abyssal', style: TextStyle(fontWeight: FontWeight.w700)),
+            Text(eng.statusMessage, style: const TextStyle(fontSize: 11, color: Colors.white60)),
           ],
         ),
         actions: [
-          if (widget.loading)
+          if (eng.isLoading)
             const Padding(
               padding: EdgeInsets.all(14),
               child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
             )
           else
-            IconButton(icon: const Icon(Icons.refresh), onPressed: widget.onRefresh),
+            IconButton(icon: const Icon(Icons.refresh), onPressed: eng.refreshFeed),
         ],
       ),
-      body: pages[tabIndex],
+      body: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 260),
+        child: KeyedSubtree(key: ValueKey(tabIndex), child: pages[tabIndex]),
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: tabIndex,
         onDestinationSelected: (i) => setState(() => tabIndex = i),
@@ -1222,54 +1510,156 @@ class _AbyssalHomeState extends State<AbyssalHome> {
     );
   }
 
-  Widget _profileChip(String label, String url) {
+  Widget _chip(String label, String url) {
     return Padding(
       padding: const EdgeInsets.only(right: 8),
       child: ActionChip(
         avatar: const Icon(Icons.account_circle, size: 18),
         label: Text(label),
-        onPressed: () => _openInAppWebView(url, 'Mi perfil en $label'),
+        onPressed: () => _openPortal(url, 'Perfil • $label'),
       ),
     );
   }
 
-  Widget _buildSimpleItemList(List<FeedItem> list, String emptyMsg) {
-    if (list.isEmpty) return Center(child: Text(emptyMsg));
+  Widget _simpleList(List<FeedItem> items, String empty) {
+    if (items.isEmpty) return Center(child: Text(empty, style: const TextStyle(color: Colors.white54)));
     return ListView.builder(
-      itemCount: list.length,
-      itemBuilder: (_, i) {
-        final item = list[i];
-        return ListTile(
-          title: Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text(item.sourceName),
-          onTap: () => _openInAppWebView(item.contentUrl, item.sourceName),
-        );
-      },
+      itemCount: items.length,
+      itemBuilder: (_, i) => ListTile(
+        title: Text(items[i].title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: Text(items[i].sourceName),
+        onTap: () => _openPortal(items[i].contentUrl, items[i].sourceName),
+      ),
     );
   }
 }
 
-class _CustomAutoDetectForm extends StatefulWidget {
-  final Function(CustomSource) onAdd;
-  const _CustomAutoDetectForm({required this.onAdd});
+class _FeedCard extends StatelessWidget {
+  final FeedItem item;
+  final Color accent;
+  final bool blur;
+  final VoidCallback onOpen;
+  final VoidCallback onLike;
+  final VoidCallback onComment;
+  final VoidCallback onShare;
+  final VoidCallback onVault;
+
+  const _FeedCard({
+    required this.item,
+    required this.accent,
+    required this.blur,
+    required this.onOpen,
+    required this.onLike,
+    required this.onComment,
+    required this.onShare,
+    required this.onVault,
+  });
 
   @override
-  State<_CustomAutoDetectForm> createState() => _CustomAutoDetectFormState();
+  Widget build(BuildContext context) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: InkWell(
+        onTap: onOpen,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: ColorFiltered(
+                colorFilter: blur
+                    ? const ColorFilter.mode(Colors.black54, BlendMode.darken)
+                    : const ColorFilter.mode(Colors.transparent, BlendMode.dst),
+                child: item.localPath != null && File(item.localPath!).existsSync()
+                    ? Image.file(File(item.localPath!), fit: BoxFit.cover)
+                    : (item.thumbnailUrl.isNotEmpty
+                        ? Image.network(
+                            item.thumbnailUrl,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => const Center(child: Icon(Icons.play_circle_outline, size: 42)),
+                          )
+                        : Container(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: [accent.withOpacity(0.32), Colors.black26],
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                              ),
+                            ),
+                            child: Center(
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(Icons.play_circle_fill, size: 46, color: accent),
+                                  const SizedBox(height: 6),
+                                  Text(item.sourceName, style: const TextStyle(fontWeight: FontWeight.bold)),
+                                  const Text('Toca para abrir en el Para Ti', style: TextStyle(fontSize: 11, color: Colors.white70)),
+                                ],
+                              ),
+                            ),
+                          )),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
+              child: Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Text(item.sourceName, style: const TextStyle(fontSize: 11, color: Colors.white54)),
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                IconButton(
+                  icon: Icon(item.isLiked ? Icons.favorite : Icons.favorite_border, color: item.isLiked ? Colors.pinkAccent : null, size: 20),
+                  onPressed: onLike,
+                ),
+                IconButton(
+                  icon: Badge(
+                    isLabelVisible: item.comments.isNotEmpty,
+                    label: Text('${item.comments.length}'),
+                    child: const Icon(Icons.chat_bubble_outline, size: 19),
+                  ),
+                  onPressed: onComment,
+                ),
+                IconButton(
+                  icon: Icon(item.isShared ? Icons.repeat_on : Icons.repeat, color: item.isShared ? Colors.tealAccent : null, size: 20),
+                  onPressed: onShare,
+                ),
+                IconButton(
+                  icon: Icon(item.inVault ? Icons.bookmark : Icons.bookmark_border, color: Colors.amberAccent, size: 20),
+                  onPressed: onVault,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
-class _CustomAutoDetectFormState extends State<_CustomAutoDetectForm> {
+class _AutoDetectTab extends StatefulWidget {
+  final Function(CustomSource) onAdd;
+  const _AutoDetectTab({required this.onAdd});
+
+  @override
+  State<_AutoDetectTab> createState() => _AutoDetectTabState();
+}
+
+class _AutoDetectTabState extends State<_AutoDetectTab> {
   final urlCtrl = TextEditingController();
   final nameCtrl = TextEditingController();
-  CustomSource? detectedPreview;
+  CustomSource? preview;
 
-  void _analyzeLink(String value) {
-    if (value.trim().length < 4) {
-      setState(() => detectedPreview = null);
+  void _detect(String v) {
+    if (v.trim().length < 4) {
+      setState(() => preview = null);
       return;
     }
     try {
-      final src = _AbyssalAppState.smartDetectSource(value, customName: nameCtrl.text.trim());
-      setState(() => detectedPreview = src);
+      setState(() => preview = AbyssalEngine.smartDetectSource(v, customName: nameCtrl.text.trim()));
     } catch (_) {}
   }
 
@@ -1278,104 +1668,77 @@ class _CustomAutoDetectFormState extends State<_CustomAutoDetectForm> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        const Text('Pega cualquier enlace y se integrará directo en tu Para Ti:', style: TextStyle(fontWeight: FontWeight.bold)),
+        const Text('Pega cualquier enlace y Abyssal lo autoconfigura:', style: TextStyle(fontWeight: FontWeight.bold)),
         const SizedBox(height: 12),
         TextField(
           controller: urlCtrl,
-          onChanged: _analyzeLink,
-          decoration: const InputDecoration(
-            labelText: 'Enlace (TikTok, YouTube, Reddit, IG, Threads o Web)',
-            hintText: 'https://...',
-            border: OutlineInputBorder(),
-          ),
+          onChanged: _detect,
+          decoration: const InputDecoration(labelText: 'URL o enlace', hintText: 'https://...', border: OutlineInputBorder()),
         ),
         const SizedBox(height: 12),
         TextField(
           controller: nameCtrl,
-          onChanged: (_) => _analyzeLink(urlCtrl.text),
-          decoration: const InputDecoration(
-            labelText: 'Nombre personalizado (opcional)',
-            border: OutlineInputBorder(),
-          ),
+          onChanged: (_) => _detect(urlCtrl.text),
+          decoration: const InputDecoration(labelText: 'Nombre (opcional)', border: OutlineInputBorder()),
         ),
         const SizedBox(height: 12),
-        if (detectedPreview != null)
+        if (preview != null)
           Card(
-            color: Colors.deepPurple.withOpacity(0.15),
             child: ListTile(
               leading: const Icon(Icons.check_circle, color: Colors.greenAccent),
-              title: Text('Detectado: ${detectedPreview!.name}'),
-              subtitle: Text('Modo: ${detectedPreview!.type.name} • Ruta: ${detectedPreview!.feedEndpoint}'),
+              title: Text(preview!.name),
+              subtitle: Text('Tipo: ${preview!.type.name} • Ruta: ${preview!.feedEndpoint}'),
             ),
           ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
         FilledButton.icon(
-          onPressed: detectedPreview == null ? null : () => widget.onAdd(detectedPreview!),
+          onPressed: preview == null ? null : () => widget.onAdd(preview!),
           icon: const Icon(Icons.bolt),
-          label: const Text('Conectar al Para Ti'),
+          label: const Text('Añadir al Para Ti'),
         ),
       ],
     );
   }
 }
 
-class InAppPortalScreen extends StatefulWidget {
+class PortalWebScreen extends StatefulWidget {
   final String initialUrl;
   final String title;
-  final VoidCallback? onConfirmLogin;
+  final VoidCallback? onConfirm;
 
-  const InAppPortalScreen({
-    super.key,
-    required this.initialUrl,
-    required this.title,
-    this.onConfirmLogin,
-  });
+  const PortalWebScreen({super.key, required this.initialUrl, required this.title, this.onConfirm});
 
   @override
-  State<InAppPortalScreen> createState() => _InAppPortalScreenState();
+  State<PortalWebScreen> createState() => _PortalWebScreenState();
 }
 
-class _InAppPortalScreenState extends State<InAppPortalScreen> {
+class _PortalWebScreenState extends State<PortalWebScreen> {
   late final WebViewController controller;
-  bool loadingPage = true;
-  String? errorMessage;
+  bool loading = true;
+  String? errorText;
 
   @override
   void initState() {
     super.initState();
-    final params = const PlatformWebViewControllerCreationParams();
-    final webCtrl = WebViewController.fromPlatformCreationParams(params);
-
+    final webCtrl = WebViewController.fromPlatformCreationParams(const PlatformWebViewControllerCreationParams());
     if (webCtrl.platform is AndroidWebViewController) {
-      final androidCtrl = webCtrl.platform as AndroidWebViewController;
-      androidCtrl.setMediaPlaybackRequiresUserGesture(false);
-      AndroidWebViewCookieManager().setAcceptThirdPartyCookies(androidCtrl, true);
+      (webCtrl.platform as AndroidWebViewController).setMediaPlaybackRequiresUserGesture(false);
     }
 
     webCtrl
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setUserAgent(
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36')
+      ..setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36')
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageStarted: (_) {
-            if (mounted) {
-              setState(() {
-                loadingPage = true;
-                errorMessage = null;
-              });
-            }
+            if (mounted) setState(() { loading = true; errorText = null; });
           },
           onPageFinished: (_) {
-            if (mounted) setState(() => loadingPage = false);
+            if (mounted) setState(() => loading = false);
           },
           onWebResourceError: (err) {
-            // Ignora errores menores de subrecursos si la página principal ya cargó
             if (err.isForMainFrame == true && mounted) {
-              setState(() {
-                loadingPage = false;
-                errorMessage = '${err.description} (${err.errorCode})';
-              });
+              setState(() { loading = false; errorText = '${err.description} (${err.errorCode})'; });
             }
           },
         ),
@@ -1400,14 +1763,14 @@ class _InAppPortalScreenState extends State<InAppPortalScreen> {
           IconButton(
             icon: const Icon(Icons.refresh),
             onPressed: () {
-              setState(() => errorMessage = null);
+              setState(() => errorText = null);
               controller.reload();
             },
           ),
-          if (widget.onConfirmLogin != null)
+          if (widget.onConfirm != null)
             TextButton(
               onPressed: () {
-                widget.onConfirmLogin!();
+                widget.onConfirm!();
                 Navigator.pop(context);
               },
               child: const Text('Listo'),
@@ -1417,8 +1780,8 @@ class _InAppPortalScreenState extends State<InAppPortalScreen> {
       body: Stack(
         children: [
           WebViewWidget(controller: controller),
-          if (loadingPage) const LinearProgressIndicator(),
-          if (errorMessage != null)
+          if (loading) const LinearProgressIndicator(),
+          if (errorText != null)
             Center(
               child: Padding(
                 padding: const EdgeInsets.all(20),
@@ -1427,11 +1790,11 @@ class _InAppPortalScreenState extends State<InAppPortalScreen> {
                   children: [
                     const Icon(Icons.warning_amber_rounded, size: 42, color: Colors.amberAccent),
                     const SizedBox(height: 8),
-                    Text(errorMessage!, textAlign: TextAlign.center),
+                    Text(errorText!, textAlign: TextAlign.center),
                     const SizedBox(height: 12),
                     FilledButton.icon(
                       onPressed: () {
-                        setState(() => errorMessage = null);
+                        setState(() => errorText = null);
                         controller.reload();
                       },
                       icon: const Icon(Icons.refresh),
@@ -1443,6 +1806,55 @@ class _InAppPortalScreenState extends State<InAppPortalScreen> {
             ),
         ],
       ),
+    );
+  }
+}
+
+class CosmicBackdrop extends StatefulWidget {
+  final Color accent;
+  final Widget child;
+  const CosmicBackdrop({super.key, required this.accent, required this.child});
+
+  @override
+  State<CosmicBackdrop> createState() => _CosmicBackdropState();
+}
+
+class _CosmicBackdropState extends State<CosmicBackdrop> with SingleTickerProviderStateMixin {
+  late final AnimationController ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    ctrl = AnimationController(vsync: this, duration: const Duration(seconds: 9))..repeat();
+  }
+
+  @override
+  void dispose() {
+    ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: ctrl,
+      builder: (_, __) {
+        final angle = ctrl.value * 2 * math.pi;
+        return Container(
+          decoration: BoxDecoration(
+            gradient: RadialGradient(
+              center: Alignment(math.cos(angle) * 0.45, math.sin(angle) * 0.45),
+              radius: 1.25,
+              colors: [
+                widget.accent.withOpacity(0.24),
+                const Color(0xFF0E101A),
+                const Color(0xFF090A0F),
+              ],
+            ),
+          ),
+          child: widget.child,
+        );
+      },
     );
   }
 }
