@@ -1,8 +1,7 @@
-# Esta version fue optimizada en exclusiva por: Gemini AI
 name: abyssal
-description: Abyssal - Feed unificado, redes sociales, doble sistema offline y perfil.
+description: Abyssal - FYP unificado (prueba).
 publish_to: 'none'
-version: 2.0.0+2
+version: 3.0.0+3
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
@@ -13,11 +12,15 @@ dependencies:
   http: ^1.2.2
   html: ^0.15.4
   xml: ^6.5.0
+  crypto: ^3.0.5
   connectivity_plus: ^6.0.5
   path_provider: ^2.1.4
   shared_preferences: ^2.3.2
   file_picker: ^8.1.2
   webview_flutter: ^4.10.0
+  webview_flutter_android: ^4.2.0
+  video_player: ^2.9.2
+  url_launcher: ^6.3.1
 
 flutter:
   uses-material-design: true
