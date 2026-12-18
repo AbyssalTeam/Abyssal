@@ -1,48 +1,44 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:abyssal/bridge/app_log_adapter.dart';
+import 'package:abyssal/bridge/fanout_logger.dart';
 import 'package:abyssal/bridge/flutter_network_monitor.dart';
+import 'package:abyssal/bridge/overridable_network_monitor.dart';
 import 'package:abyssal/engine.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// Pegamento mínimo Flutter ↔ motor: crea el motor con las carpetas de la app y expone el feed
-/// como `ChangeNotifier`. La UI solo lee `entries` y llama a los métodos de `engine`.
-///
-///   final host = await EngineHost.create();
-///   ListenableBuilder(listenable: host, builder: (_, __) => PageView.builder(
-///     scrollDirection: Axis.vertical,
-///     itemCount: host.entries.length,
-///     onPageChanged: host.engine.onVisible,
-///     itemBuilder: (_, i) => switch (host.entries[i]) {
-///       ItemEntry e => MiTarjeta(e.item, plan: host.engine.playbackFor(e.item)),
-///       MarkerEntry m => MiMarcador(m.label),     // 'Buceando...'
-///     },
-///   ));
+/// Pegamento mínimo Flutter ↔ motor. La UI lee `entries` y llama a métodos de `engine`.
 class EngineHost extends ChangeNotifier {
   final AbyssalEngine engine;
-  final FlutterNetworkMonitor network;
+  final FanoutLogger logger;
+  final OverridableNetworkMonitor network;
+  final FlutterNetworkMonitor _real;
   FlatFeedSnapshot snapshot;
   StreamSubscription<FlatFeedSnapshot>? _sub;
 
-  EngineHost._(this.engine, this.network) : snapshot = engine.snapshot;
+  EngineHost._(this.engine, this.logger, this.network, this._real) : snapshot = engine.snapshot;
 
   List<FeedEntry> get entries => snapshot.entries;
-  bool get isOffline => snapshot.network == NetworkState.offline;
+  bool get forcedOffline => network.forced == NetworkState.offline;
 
-  static Future<EngineHost> create({bool refreshOnStart = true}) async {
+  static Future<EngineHost> create({
+    void Function(LogLevel level, String tag, String message)? forwardLog,
+    bool refreshOnStart = true,
+  }) async {
     final docs = await getApplicationDocumentsDirectory();
     final tmp = await getTemporaryDirectory();
-    final net = await FlutterNetworkMonitor.create();
+    final real = await FlutterNetworkMonitor.create();
+    final net = OverridableNetworkMonitor(real);
+    final logger = FanoutLogger(forward: forwardLog);
     final engine = AbyssalEngine(
       http: DartIoHttpGateway(),
       network: net,
-      log: const AppLogAdapter(),
+      log: logger,
       dirs: EngineDirs(data: Directory('${docs.path}/abyssal'), cache: Directory('${tmp.path}/abyssal')),
     );
     await engine.init();
-    final host = EngineHost._(engine, net);
+    final host = EngineHost._(engine, logger, net, real);
     host._sub = engine.feed.listen((s) {
       host.snapshot = s;
       host.notifyListeners();
@@ -51,10 +47,25 @@ class EngineHost extends ChangeNotifier {
     return host;
   }
 
+  /// Vuelve a consultar todas las fuentes.
+  Future<int> reload() => engine.refreshAll();
+
+  /// Añade más entradas mezcladas al final del feed (sin tocar lo ya mostrado).
+  int mix([int count = 12]) => engine.mixer.extend(count);
+
+  void setForcedOffline(bool value) {
+    network.force(value ? NetworkState.offline : null);
+    notifyListeners();
+  }
+
+  Future<DetectionResult> addLink(String raw) => engine.addSource(raw);
+
   @override
   void dispose() {
     _sub?.cancel();
     network.dispose();
+    _real.dispose();
+    logger.dispose();
     engine.dispose();
     super.dispose();
   }

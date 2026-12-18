@@ -1,4 +1,4 @@
-import 'package:abyssal/core/log.dart';
+import 'package:abyssal/main.dart';
 import 'package:abyssal/engine.dart';
 
 /// Los logs del motor aparecen en la pestaña Log de la app (misma tubería que el resto).

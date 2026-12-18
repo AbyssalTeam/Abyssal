@@ -24,6 +24,10 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:xml/xml.dart' as xml;
 
+import 'package:abyssal/bridge/engine_host.dart';
+import 'package:abyssal/engine.dart' show LogLevel;
+import 'package:abyssal/feed/feed_screen.dart';
+
 // ════════════════════════════════════════════════════════════════════
 //  LOG (todo se registra aquí: red, detección, parsers, UI, errores)
 // ════════════════════════════════════════════════════════════════════
@@ -2011,7 +2015,20 @@ Future<void> main() async {
     };
     final engine = Engine();
     await engine.init();
-    runApp(AbyssalApp(engine: engine));
+    // Abyssal Engine (núcleo nuevo): sus logs también salen en la pestaña Log.
+    final host = await EngineHost.create(forwardLog: (lv, tag, msg) {
+      switch (lv) {
+        case LogLevel.debug:
+          Log.I.d(tag, msg);
+        case LogLevel.info:
+          Log.I.i(tag, msg);
+        case LogLevel.warn:
+          Log.I.w(tag, msg);
+        case LogLevel.error:
+          Log.I.e(tag, msg);
+      }
+    });
+    runApp(AbyssalApp(engine: engine, host: host));
   }, (err, st) {
     Log.I.e('ZONE', '$err\n${_clip(st, 500)}');
   });
@@ -2019,7 +2036,8 @@ Future<void> main() async {
 
 class AbyssalApp extends StatelessWidget {
   final Engine engine;
-  const AbyssalApp({super.key, required this.engine});
+  final EngineHost host;
+  const AbyssalApp({super.key, required this.engine, required this.host});
 
   @override
   Widget build(BuildContext context) {
@@ -2030,14 +2048,15 @@ class AbyssalApp extends StatelessWidget {
         scaffoldBackgroundColor: const Color(0xFF090A0F),
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF6C5CE7), brightness: Brightness.dark),
       ),
-      home: Shell(engine: engine),
+      home: Shell(engine: engine, host: host),
     );
   }
 }
 
 class Shell extends StatefulWidget {
   final Engine engine;
-  const Shell({super.key, required this.engine});
+  final EngineHost host;
+  const Shell({super.key, required this.engine, required this.host});
 
   @override
   State<Shell> createState() => _ShellState();
@@ -2050,7 +2069,6 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) => widget.engine.refresh());
   }
 
   @override
@@ -2073,7 +2091,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         builder: (ctx, _) => IndexedStack(
           index: tab,
           children: [
-            FypView(e: e, active: tab == 0),
+            FeedScreen(host: widget.host),
             LibraryView(e: e),
             SourcesView(e: e),
             LogView(active: tab == 3),
