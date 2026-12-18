@@ -114,10 +114,10 @@ void main() {
       expect(out.pages, hasLength(6));
       expect(out.pages.first.url, endsWith('/1.jpg'));
     });
-    test('fallo de red no lanza y marca resuelto', () async {
+    test('fallo de red no lanza y NO marca resuelto (permite reintentar online)', () async {
       final http = FakeHttpGateway()..failUrls.add('https://x.test/a');
       final out = await MediaResolver(http: http).enrich(link('https://x.test/a'));
-      expect(out.extra['resolved'], isTrue);
+      expect(out.extra['resolved'], isNot(true));
       expect(out.video, isNull);
     });
   });

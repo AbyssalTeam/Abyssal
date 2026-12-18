@@ -104,6 +104,27 @@ void main() {
       await e.dispose();
     });
 
+    test('onVisible offline no dispara resolveItem ni marca resolved', () async {
+      final http = world()
+        ..routes['https://blog.test/feed.xml'] = FakeResp.xml(
+            '<?xml version="1.0"?><rss version="2.0"><channel><title>Solo Texto</title>'
+            '<item><title>Post</title><link>https://txt.test/p1</link><description>Un texto largo sin imagen</description></item>'
+            '</channel></rss>')
+        ..routes['https://blog.test/'] = FakeResp.html('<link rel="alternate" type="application/rss+xml" href="/feed.xml">');
+      final net = ManualNetworkMonitor(NetworkState.wifi);
+      final e = make(http, net: net);
+      await e.init();
+      await e.addSource('blog.test');
+      net.set(NetworkState.offline);
+      http.gets.clear();
+      e.onVisible(0);
+      await Future<void>.delayed(Duration.zero);
+      expect(http.gets, isEmpty);
+      final item = e.snapshot.entries.whereType<ItemEntry>().first.item;
+      expect(item.extra['resolved'], isNot(true));
+      await e.dispose();
+    });
+
     test('backup .json: exporta fuentes+likes+bóveda y otra instalación los importa sin duplicar', () async {
       final http = world();
       final a = make(http, sub: 'A');

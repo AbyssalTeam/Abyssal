@@ -117,10 +117,12 @@ void main() {
       expect(s.successRate, closeTo(0.5, 1e-9));
       expect(s.avgMillis, equals(200));
       expect(s.lastError, equals('HTTP 403'));
+      expect(s.activeError, equals('HTTP 403'));
       expect(t.connectorStats['json']!.parseErrors, equals(2));
       for (var i = 0; i < 10; i++) {
         t.report(rep('rss'));
       }
+      expect(s.activeError, isNull);
       expect(t.recordsFor('rss'), hasLength(3));
       final text = t.diagnosticsText();
       expect(text, contains('rss'));

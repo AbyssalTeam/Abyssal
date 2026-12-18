@@ -56,6 +56,7 @@ class AbyssalEngine {
   bool _refreshing = false;
   bool _started = false;
   bool _disposed = false;
+  final _refreshCtrl = StreamController<bool>.broadcast();
 
   AbyssalEngine({
     required this.http,
@@ -135,11 +136,15 @@ class AbyssalEngine {
     log.log(LogLevel.info, 'ENGINE', 'init OK · ${_sources.length} fuentes · bóveda ${vault.stats().vaultItems} items');
   }
 
+  bool get isRefreshing => _refreshing;
+  Stream<bool> get refreshing => _refreshCtrl.stream;
+
   Future<void> dispose() async {
     await _netSub?.cancel();
     await _refillSub?.cancel();
     await save();
     _disposed = true;
+    await _refreshCtrl.close();
     await tracker.dispose();
     await mixer.dispose();
   }
@@ -213,6 +218,15 @@ class AbyssalEngine {
     return res;
   }
 
+  /// Añade un descriptor ya conocido (p. ej. un preset) sin repetir la autodetección.
+  Future<bool> addSourceDescriptor(SourceDescriptor d) async {
+    if (_sources.any((s) => s.endpoint == d.endpoint && s.adapterId == d.adapterId)) return false;
+    _sources.add(d);
+    mixer.setSourceWeight(d.id, d.weight);
+    await save();
+    return true;
+  }
+
   Future<void> removeSource(String id) async {
     _sources.removeWhere((s) => s.id == id);
     mixer.removeSource(id);
@@ -247,6 +261,7 @@ class AbyssalEngine {
     if (_refreshing || _disposed) return 0;
     if (!(network?.current ?? NetworkState.wifi).isOnline) return 0;
     _refreshing = true;
+    if (!_refreshCtrl.isClosed) _refreshCtrl.add(true);
     try {
       final active = _sources.where((s) => s.enabled).toList();
       final results = await Future.wait(active.map((s) async => MapEntry(s, await registry.fetch(s))));
@@ -266,6 +281,7 @@ class AbyssalEngine {
       return total;
     } finally {
       _refreshing = false;
+      if (!_refreshCtrl.isClosed) _refreshCtrl.add(false);
     }
   }
 
@@ -289,6 +305,7 @@ class AbyssalEngine {
   void onVisible(int index, {Duration? dwellOfPrevious}) {
     tracker.onItemViewed(index);
     mixer.updateCursor(index);
+    if (!(network?.current ?? NetworkState.wifi).isOnline) return;
     final it = itemAt(index);
     if (it != null) {
       for (var i = index; i < index + 4; i++) {

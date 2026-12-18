@@ -76,6 +76,7 @@ class ConnectorStats {
   int totalMillis = 0;
   ConnectorReport? last;
   String? lastError;
+  String? activeError;
   ConnectorStats(this.connectorId);
 
   double get successRate => fetches == 0 ? 0 : successes / fetches;
@@ -256,9 +257,12 @@ class SessionTracker implements ConnectorLogSink {
     s.last = r;
     if (r.ok) {
       s.successes++;
+      s.activeError = null;
     } else {
       s.failures++;
-      s.lastError = r.error ?? 'sin items';
+      final err = r.error ?? 'sin items';
+      s.lastError = err;
+      s.activeError = err;
     }
     final list = _records.putIfAbsent(r.connectorId, () => []);
     list.add(r);

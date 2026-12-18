@@ -333,7 +333,7 @@ class MediaResolver {
       r = await http.get(base, timeout: timeout);
     } on HttpFailure catch (e) {
       log.log(LogLevel.warn, 'RESOLVE', '${item.canonicalUrl} ✗ ${e.message}');
-      return item.copyWith(extra: {...item.extra, 'resolved': true});
+      return item;
     }
     if (!r.ok || !r.contentType.contains('html')) {
       return item.copyWith(extra: {...item.extra, 'resolved': true});

@@ -34,13 +34,21 @@ class _InlinePlayerState extends State<InlinePlayer> {
     _start();
   }
 
+  void _clearWeb() {
+    final wc = _wc;
+    _wc = null;
+    if (wc != null) {
+      unawaited(wc.loadRequest(Uri.parse('about:blank')).then<void>((_) {}, onError: (_) {}));
+    }
+  }
+
   @override
   void dispose() {
     _attempt++;
     _timeout?.cancel();
     _vc?.dispose();
     _vc = null;
-    _wc = null;
+    _clearWeb();
     super.dispose();
   }
 
@@ -57,7 +65,7 @@ class _InlinePlayerState extends State<InlinePlayer> {
     _timeout?.cancel();
     final old = _vc;
     _vc = null;
-    _wc = null;
+    _clearWeb();
     await old?.dispose();
     if (!mounted || attempt != _attempt) return;
     setState(() {
@@ -90,15 +98,22 @@ class _InlinePlayerState extends State<InlinePlayer> {
         : VideoPlayerController.networkUrl(Uri.parse(plan.url), httpHeaders: plan.headers);
     _vc = c;
     try {
-      await c.initialize();
+      await c.initialize().timeout(const Duration(seconds: 15));
       if (!mounted || attempt != _attempt) {
+        if (_vc == c) _vc = null;
         await c.dispose();
         return;
       }
       await c.setLooping(true);
       await c.play();
       setState(() => _loading = false);
+    } on TimeoutException {
+      if (_vc == c) _vc = null;
+      await c.dispose();
+      _fail('El vídeo tardó demasiado en cargar (timeout 15s).');
     } catch (e) {
+      if (_vc == c) _vc = null;
+      await c.dispose();
       _fail('El origen no permite reproducir este vídeo ($e)');
     }
   }
@@ -111,6 +126,12 @@ class _InlinePlayerState extends State<InlinePlayer> {
         onPageFinished: (_) {
           _timeout?.cancel();
           if (mounted) setState(() => _loading = false);
+        },
+        onWebResourceError: (err) {
+          if (err.isForMainFrame == true) {
+            _timeout?.cancel();
+            _fail('Error al cargar el reproductor (${err.errorCode}): ${err.description}');
+          }
         },
       ));
     final p = wc.platform;

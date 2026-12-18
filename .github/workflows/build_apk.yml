@@ -50,7 +50,8 @@ jobs:
 
           M=android/app/src/main/AndroidManifest.xml
           sed -i 's/android:label="[^"]*"/android:label="Abyssal"/' $M
-          sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\n    <application#' $M
+          grep -q 'android.permission.INTERNET' "$M" || sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <application#' "$M"
+          grep -q 'android.permission.ACCESS_NETWORK_STATE' "$M" || sed -i 's#<application#<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\n    <application#' "$M"
           echo "--- settings.gradle ---"; cat android/settings.gradle* | grep -E "version" || true
           echo "--- app build ---"; grep -nE "compileSdk|targetSdk|minSdk" android/app/build.gradle* || true
 
